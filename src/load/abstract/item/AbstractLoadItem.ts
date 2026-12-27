@@ -70,6 +70,7 @@ export abstract class AbstractLoadItem<DataType extends any = any> extends BaseO
                     )
             }
         );
+        return this.startPromise;
     }
 
     protected internalStart(): void {
@@ -126,7 +127,7 @@ export abstract class AbstractLoadItem<DataType extends any = any> extends BaseO
         this.removeLoadingListeners();
 
         this.dispatchEvent(LoadEvent.ERROR);
-        this.startPromiseReject();
+        this.startPromiseReject(errorData);
     }
 
     public getIsSuccess(): boolean {

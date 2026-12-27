@@ -1,4 +1,3 @@
-import { Bounds } from "pixi.js";
 import {
     Container,
     DisplayObjectContainer,
@@ -61,19 +60,14 @@ export class FDisplayTools {
                 // If the object isn't a container
             } else {
 
-                let isUnderPoint: boolean = false;
-                if ((root as any).containsPoint) {
-                    this.cachedPoint.x = x;
-                    this.cachedPoint.y = y;
-                    if ((root as any).containsPoint(this.cachedPoint)) {
-                        isUnderPoint = true;
-                    }
-
+                // Pixi hit shapes use local coordinates. Bounds are already global.
+                let isUnderPoint: boolean;
+                if ("containsPoint" in root && typeof root.containsPoint === "function") {
+                    this.cachedPoint.set(x, y);
+                    root.toLocal(this.cachedPoint, undefined, this.cachedPoint);
+                    isUnderPoint = root.containsPoint(this.cachedPoint);
                 } else {
-                    let tempBounds: Bounds = root.getBounds();
-                    if (tempBounds.containsPoint(x, y)) {
-                        isUnderPoint = true;
-                    }
+                    isUnderPoint = root.getBounds().containsPoint(x, y);
                 }
 
                 if (isUnderPoint) {

@@ -127,7 +127,8 @@ export class Loader extends BaseObject {
         this.curItem = item;
         this.addCurItemListeners();
 
-        this.curItem.start();
+        // onItemError handles failures via LoadEvent.ERROR.
+        this.curItem.start().catch(() => {});
     }
 
     protected addCurItemListeners():void {
