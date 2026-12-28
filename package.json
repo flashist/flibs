@@ -1,6 +1,6 @@
 {
   "name": "@flashist/flibs",
-  "version": "0.0.386",
+  "version": "0.0.387",
   "scripts": {
     "build": "rimraf dist && tsc && gulp copy-to-dist",
     "test": "vitest run",
