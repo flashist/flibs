@@ -1,10 +1,8 @@
-import {
-    Container,
-    DisplayObjectContainer,
-    FStage,
-    IFDisplayObjectUnderPointVO,
-    Point
-} from "../../../../../index";
+import { Container } from "../../../display/Container";
+import { DisplayObjectContainer } from "../../../display/DisplayObjectContainer";
+import { FStage } from "../FStage";
+import type { IFDisplayObjectUnderPointVO } from "./IFDisplayObjectUnderPointVO";
+import { Point } from "../../../../../geom/pixijs/Point";
 
 export class FDisplayTools {
 

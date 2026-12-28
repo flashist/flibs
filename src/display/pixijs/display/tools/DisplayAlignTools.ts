@@ -1,4 +1,6 @@
-import { Align, DisplayObjectContainer, VAlign } from "../../../../index";
+import { Align } from "../../../../other/align/Align";
+import { DisplayObjectContainer } from "../DisplayObjectContainer";
+import { VAlign } from "../../../../other/align/VAlign";
 
 export class DisplayAlignTools {
     public static alignWith(object: DisplayObjectContainer, alignWith: DisplayObjectContainer, align: Align, floorPixels: boolean = true): void {

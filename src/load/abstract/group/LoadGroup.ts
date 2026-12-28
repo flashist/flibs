@@ -1,5 +1,9 @@
 import { AssociativeArray, BaseObject } from "@flashist/fcore";
-import { AbstractLoadItem, ILoadProgressVO, LoadEvent, LoadProgressTool, LoadStatus } from "../../../index";
+import { AbstractLoadItem } from "../item/AbstractLoadItem";
+import type { ILoadProgressVO } from "../progress/ILoadProgressVO";
+import { LoadEvent } from "../LoadEvent";
+import { LoadProgressTool } from "../progress/LoadProgressTool";
+import { LoadStatus } from "../loadstatus/LoadStatus";
 import { LoadStatusPriorityTools } from "../loadstatus/LoadStatusPriorityTools";
 import { LoadStatusEvent } from "../loadstatus/LoadStatusEvent";
 
@@ -14,7 +18,15 @@ export class LoadGroup extends BaseObject {
         super();
     }
 
+    public destruction(): void {
+        if (this.isDisposed) return;
+        this.dispatchEvent(LoadEvent.DISPOSE);
+        super.destruction();
+        this.items.reset();
+    }
+
     public addItem(item: AbstractLoadItem): void {
+        if (this.items.containsKey(item.config.id)) return;
         this.items.push(item, item.config.id);
 
         this.addItemListeners(item);
@@ -28,7 +40,7 @@ export class LoadGroup extends BaseObject {
 
     protected getTopPriorityLoadStatus(): LoadStatus {
         const statuses: LoadStatus[] = [];
-        const allItems = this.items.getAllItems();
+        const allItems = this.items.getAllItems(false);
         for (let singleItem of allItems) {
             statuses.push(singleItem.status);
         }
@@ -38,8 +50,8 @@ export class LoadGroup extends BaseObject {
     }
 
     protected updateItemsData(): void {
-        this.updateLoadStatus();
         this.updateLoadProgress();
+        this.updateLoadStatus();
     }
 
     protected updateLoadStatus(): void {
@@ -61,7 +73,7 @@ export class LoadGroup extends BaseObject {
     }
 
     protected updateLoadProgress(): void {
-        const newProgressData: ILoadProgressVO = LoadProgressTool.getProgressForItems(this.items.getAllItems());
+        const newProgressData: ILoadProgressVO = LoadProgressTool.getProgressForItems(this.items.getAllItems(false));
         if (newProgressData.progress === this._progress) {
             return;
         }

@@ -10,7 +10,7 @@ export class GenericObjectsModel<ItemType extends IGenericObjectVO = IGenericObj
     public itemsType: string;
     public DefaultItemClass: IConstructor<ItemType>;
 
-    protected construction(...args): void {
+    protected construction(...args: unknown[]): void {
         super.construction(...args);
 
         this.items = new AssociativeArray<ItemType>();

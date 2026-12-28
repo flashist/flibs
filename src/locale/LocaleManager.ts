@@ -6,7 +6,8 @@ import { LocaleId } from "./LocaleId";
 
 export class LocaleManager {
 
-    protected localeToIdMap: any;
+    protected localeToIdMap: Record<string, ILocaleConfig>;
+    private readonly resolving = new Set<string>();
 
     private _currentLocaleId: string;
     protected currentLocaleTexts: ILocaleConfig;
@@ -14,10 +15,10 @@ export class LocaleManager {
 
     public useTextLinks: boolean = true;
 
-    protected bindMethodReplaceRegExpKeyByStrings: (substring: string, ...params) => string;
+    protected bindMethodReplaceRegExpKeyByStrings: (substring: string, ...params: unknown[]) => string;
 
     public constructor() {
-        this.localeToIdMap = {};
+        this.localeToIdMap = Object.create(null);
         this.bindMethodReplaceRegExpKeyByStrings = this.replaceRegExpKeyByStrings.bind(this);
 
         this.defaultLocaleId = LocaleId.EN;
@@ -28,14 +29,13 @@ export class LocaleManager {
     public addLocaleTexts(data: ILocaleConfig, localeId: string): void {
         // Support adding texts to the old localization
         let oldLocale: ILocaleConfig = {
-            texts: {}
+            texts: Object.create(null)
         };
         if (this.localeToIdMap[localeId]) {
             oldLocale = this.localeToIdMap[localeId];
         }
 
-        // ObjectTools.copyProps(oldLocale.texts, data.texts);
-        (Object as any).assign(
+        Object.assign(
             oldLocale.texts,
             data.texts
         );
@@ -77,32 +77,19 @@ export class LocaleManager {
 
 
     public getText(textId: string, params: any = null): string {
-        // The text id will be used in the case of no text found
-        let result: string = textId;
-        if (this.currentLocaleTexts) {
-            const pathsToText: string[] = textId.split(".");
-
-            let curPathLevel: any = this.currentLocaleTexts.texts;
-            const pathsCount: number = pathsToText.length;
-            for (let pathIndex: number = 0; pathIndex < pathsCount; pathIndex++) {
-                const tempPathId: string = pathsToText[pathIndex];
-                if (curPathLevel[tempPathId]) {
-                    curPathLevel = curPathLevel[tempPathId];
-                    // If it's the final path
-                    if (pathIndex === pathsCount - 1) {
-                        result = curPathLevel;
-                        result = this.format(result, params);
-                    }
-                }
-            }
-
-            // if (this.currentLocale.texts[textId]) {
-            //     result = this.currentLocale.texts[textId];
-            //     result = this.format(result, params);
-            // }
+        if (this.resolving.has(textId) || this.resolving.size >= 32) return textId;
+        let value: unknown = this.currentLocaleTexts?.texts;
+        for (const key of textId.split(".")) {
+            if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value,key)) return textId;
+            value = Reflect.get(value, key);
         }
-
-        return result;
+        if (typeof value !== "string") return textId;
+        this.resolving.add(textId);
+        try {
+            return this.format(value, params);
+        } finally {
+            this.resolving.delete(textId);
+        }
     }
 
     protected format(str: string, params: any = null): string {
@@ -126,12 +113,13 @@ export class LocaleManager {
         return res;
     }
 
-    protected replaceRegExpKeyByStrings(substring: string, group1: string, ...args): string {
+    protected replaceRegExpKeyByStrings(substring: string, group1: string, ...args: unknown[]): string {
         // return this.currentLocale.texts[group1];
         return this.getText(group1);
     }
 
     public findAllUniqueCharactersForCurrentLocale(): string[] {
+        if (!this.currentLocaleTexts) return [];
         const allTexts: string[] = [];
         this.getAllTextsOf(this.currentLocaleTexts.texts, allTexts);
 
@@ -157,7 +145,7 @@ export class LocaleManager {
             if (ObjectTools.isObject(childNode)) {
                 this.getAllTextsOf(childNode, result);
 
-            } else {
+            } else if (typeof childNode === "string") {
                 result.push(childNode);
             }
         }

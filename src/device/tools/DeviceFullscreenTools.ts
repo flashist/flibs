@@ -52,18 +52,15 @@ export class DeviceFullscreenTools {
     // API prepared with correct prefixes
     private static nativeAPI: { [nativeApiKey: string]: string } = (() => {
         if (typeof document === 'undefined') {
-            return false;
+            return {};
         }
 
         const unprefixedMethods = DeviceFullscreenTools.methodMap[0];
-        const returnValue = {};
+        const returnValue: Record<string,string> = {};
 
         for (const methodList of DeviceFullscreenTools.methodMap) {
             const exitFullscreenMethod = methodList?.[1];
             if (exitFullscreenMethod in document) {
-                // for (const [index, method] of methodList.entries()) {
-                //     returnValue[unprefixedMethods[index]] = method;
-                // }
                 const methodsCount: number = methodList.length;
                 for (let methodIndex: number = 0; methodIndex < methodsCount; methodIndex++) {
                     returnValue[unprefixedMethods[methodIndex]] = methodList[methodIndex];
@@ -73,7 +70,7 @@ export class DeviceFullscreenTools {
             }
         }
 
-        return false;
+        return {};
     })();
 
     private static eventNameMap = {
@@ -82,42 +79,37 @@ export class DeviceFullscreenTools {
     };
 
 
-    // eslint-disable-next-line default-param-last
-    static request(element: Element = document.documentElement, options?: any) {
-        return new Promise<void>((resolve, reject) => {
-            const onFullScreenEntered = () => {
-                DeviceFullscreenTools.off('change', onFullScreenEntered);
-                resolve();
+    private static perform(target: Element | Document, name: string, ...args: unknown[]): Promise<void> {
+        return new Promise((resolve,reject) => {
+            const method = name && Reflect.get(target, name);
+            if (typeof method !== "function") {
+                reject(new Error("Fullscreen unavailable"));
+                return;
+            }
+            const clear = () => {
+                DeviceFullscreenTools.off("change", complete);
+                DeviceFullscreenTools.off("error", fail);
             };
-
-            DeviceFullscreenTools.on('change', onFullScreenEntered);
-
-            const returnPromise = element[DeviceFullscreenTools.nativeAPI.requestFullscreen](options);
-            if (returnPromise instanceof Promise) {
-                returnPromise.then(onFullScreenEntered).catch(reject);
+            const complete = () => { clear(); resolve(); };
+            const fail = (error: unknown) => { clear(); reject(error); };
+            DeviceFullscreenTools.on("change", complete);
+            DeviceFullscreenTools.on("error", fail);
+            try {
+                const result = method.apply(target, args);
+                if (result?.then) result.then(complete, fail);
+            } catch (error) {
+                fail(error);
             }
         });
     }
 
+    static request(element: Element = document.documentElement, options?: FullscreenOptions) {
+        return this.perform(element, this.nativeAPI.requestFullscreen, options);
+    }
+
     static exit() {
-        return new Promise<void>((resolve, reject) => {
-            if (!DeviceFullscreenTools.isFullscreen) {
-                resolve();
-                return;
-            }
-
-            const onFullScreenExit = () => {
-                DeviceFullscreenTools.off('change', onFullScreenExit);
-                resolve();
-            };
-
-            DeviceFullscreenTools.on('change', onFullScreenExit);
-
-            const returnPromise = document[DeviceFullscreenTools.nativeAPI.exitFullscreen]();
-            if (returnPromise instanceof Promise) {
-                returnPromise.then(onFullScreenExit).catch(reject);
-            }
-        });
+        if (!this.isFullscreen) return Promise.resolve();
+        return this.perform(document, this.nativeAPI.exitFullscreen);
     }
 
     static toggle(element: Element = document.documentElement, options?: any) {
@@ -132,41 +124,27 @@ export class DeviceFullscreenTools {
         DeviceFullscreenTools.on('error', callback);
     }
 
-    private static on(event: string, callback: any) {
+    private static on(event: "change" | "error", callback: EventListener) {
         const eventName = DeviceFullscreenTools.eventNameMap[event];
         if (eventName) {
             document.addEventListener(eventName, callback, false);
         }
     }
 
-    private static off(event: string, callback) {
+    private static off(event: "change" | "error", callback: EventListener) {
         const eventName = DeviceFullscreenTools.eventNameMap[event];
         if (eventName) {
             document.removeEventListener(eventName, callback, false);
         }
     }
 
-    // eslint-disable-next-line import/no-mutable-exports
-    // const  fullscreenHelper = {
-
-    //     raw: nativeAPI,
-    // };
-
-    static get isFullscreen(): boolean {
-        return document[DeviceFullscreenTools.nativeAPI.fullscreenElement];
-    }
+    static get isFullscreen(): boolean { return !!this.element; }
 
     static get element(): Element {
-        return document[DeviceFullscreenTools.nativeAPI.fullscreenElement] ?? undefined;
+        return this.nativeAPI.fullscreenElement && Reflect.get(document, this.nativeAPI.fullscreenElement);
     }
 
     static get isEnabled(): boolean {
-        return !!document[DeviceFullscreenTools.nativeAPI.fullscreenEnabled];
+        return !!(this.nativeAPI.fullscreenEnabled && Reflect.get(document, this.nativeAPI.fullscreenEnabled));
     }
-
-    // if(!nativeAPI) {
-    //     fullscreenHelper = { isEnabled: false };
-    // }
-
-
 }

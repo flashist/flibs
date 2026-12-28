@@ -3,7 +3,7 @@ import { getInstance } from "../servicelocator/ServiceLocatorShortcuts";
 
 export class ServiceLocatorObjectsPool extends ObjectsPool {
 
-    protected createNewObject<T>(ObjectClass: IConstructor<T>, ...args): T {
+    protected createNewObject<T>(ObjectClass: IConstructor<T>, ...args: unknown[]): T {
         return getInstance(ObjectClass, ...args);
     }
 }

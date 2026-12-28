@@ -13,7 +13,12 @@
     "declarationDir": "dist/",
     "strict": false,
     "rootDir": "src",
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "noImplicitAny": true,
+    "strictBindCallApply": true,
+    "noImplicitThis": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true
   },
   "include": [
     "src/**/*"

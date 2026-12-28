@@ -1,170 +1,144 @@
-import { BaseObject, EventListenerHelper } from "@flashist/fcore";
+import {queueAdmission} from "../queueAdmission";
+import {BaseObject} from "@flashist/fcore";
+import {ILoadItemConfig} from "./ILoadItemConfig";
+import {LoadStatus} from "../loadstatus/LoadStatus";
+import {IErrorVO} from "../data/IErrorVO";
+import {LoadStatusEvent} from "../loadstatus/LoadStatusEvent";
+import {LoadEvent} from "../LoadEvent";
+import {LoadResourcesCache} from "../LoadResourcesCache";
 
-import { ILoadItemConfig } from "./ILoadItemConfig";
-import { LoadStatus } from "../loadstatus/LoadStatus";
-import { IErrorVO } from "../data/IErrorVO";
-import { LoadStatusEvent } from "../loadstatus/LoadStatusEvent";
-import { LoadEvent } from "../LoadEvent";
-import { LoadResourcesCache } from "../LoadResourcesCache";
-
-export abstract class AbstractLoadItem<DataType extends any = any> extends BaseObject<DataType> {
-
-    public progress: number;
+export abstract class AbstractLoadItem<DataType = any> extends BaseObject<DataType> {
+    public progress = 0;
     public errorData: IErrorVO;
-
     public sourceData: any;
-
-    private _status: LoadStatus = LoadStatus.WAIT;
-
-    protected eventListenerHelper: EventListenerHelper;
-
+    private _status = LoadStatus.WAIT;
     protected startPromise: Promise<void>;
-    protected startPromiseResolve: Function;
-    protected startPromiseReject: Function;
-
-    public dependencies: AbstractLoadItem[];
+    protected startPromiseResolve: () => void;
+    protected startPromiseReject: (error: unknown) => void;
+    public dependencies: AbstractLoadItem[] = [];
 
     constructor(public config: ILoadItemConfig) {
         super();
-
         this.internalPrepare();
     }
 
-    protected internalPrepare(): void {
-        this.eventListenerHelper = new EventListenerHelper(this);
-        this.dependencies = [];
+    protected internalPrepare(): void {}
+
+    private checkDependencies(path: Set<AbstractLoadItem>, visited: Set<AbstractLoadItem>): void {
+        if (path.has(this)) throw new Error("Cyclic dependency at " + this.config.id);
+        if (visited.has(this) || this.status === LoadStatus.COMPLETE) return;
+        path.add(this);
+        for (const item of this.dependencies) item.checkDependencies(path, visited);
+        path.delete(this);
+        visited.add(this);
     }
 
     start(): Promise<void> {
-        if (this.startPromise) {
-            return this.startPromise;
+        if (this.isDisposed) return Promise.reject(new Error("Load item is disposed"));
+        if (this.startPromise && this.status !== LoadStatus.WAIT) return this.startPromise;
+
+        // Publish the attempt before notifying any synchronous listeners.
+        const attempt = this.startPromise ??= new Promise<void>((resolve, reject) => {
+            this.startPromiseResolve = resolve;
+            this.startPromiseReject = reject;
+        });
+        // Event-only consumers can cancel without awaiting the promise.
+        void attempt.catch(() => {});
+        const admit = queueAdmission.get(this);
+        if (admit && !admit()) return attempt;
+        this.errorData = undefined;
+        try {
+            this.status = LoadStatus.LOADING;
+            if (!this.isCurrentAttempt(attempt)) return attempt;
+            if (this.dependencies.length) this.checkDependencies(new Set(), new Set());
+            const pending = this.dependencies.map(item => item.start());
+            Promise.all(pending).then(() => {
+                if (!this.isCurrentAttempt(attempt)) return;
+                this.addLoadingListeners();
+                if (this.isCurrentAttempt(attempt)) return this.internalStart();
+            }).catch(error => {
+                if (this.isCurrentAttempt(attempt)) this.processLoadingError(error);
+            });
+        } catch (error) {
+            this.processLoadingError(error);
         }
-
-        this.startPromise = new Promise(
-            (resolve: Function, reject: Function) => {
-                this.startPromiseResolve = resolve;
-                this.startPromiseReject = reject;
-                
-                if (this.status === LoadStatus.LOADING) {
-                    return;
-                }
-                this.status = LoadStatus.LOADING;
-        
-                // If there are dependencies, start dependencies first
-                const dependencyLoadPromisses: Promise<void>[] = [];
-                for (let singleDependency of this.dependencies) {
-                    dependencyLoadPromisses.push(singleDependency.start());
-                }
-
-                Promise.all(dependencyLoadPromisses)
-                    .then(
-                        () => {
-                            this.addLoadingListeners();
-                            this.internalStart();
-                        }
-                    )
-                    .catch(
-                        (error) =>{
-                            this.processLoadingError(error)
-                        }
-                    )
-            }
-        );
-        return this.startPromise;
+        return attempt;
     }
 
-    protected internalStart(): void {
-        // Override if needed
+    /** Capture startPromise before starting asynchronous adapter work. */
+    protected isCurrentAttempt(attempt: Promise<void>): boolean {
+        return !!attempt && !this.isDisposed && attempt === this.startPromise && this.status === LoadStatus.LOADING;
     }
+
+    protected internalStart(): void {}
 
     stop(): void {
-        if (this.status === LoadStatus.WAIT) {
-            return;
+        if (!this.startPromise || (this.status !== LoadStatus.LOADING && this.status !== LoadStatus.WAIT)) return;
+        const reject = this.startPromiseReject;
+        this.startPromise = undefined;
+        this.progress = 0;
+        reject(Object.assign(new Error("Loading stopped"), {name:"AbortError"}));
+        if (this.status === LoadStatus.WAIT) return;
+        try {
+            try { this.removeLoadingListeners(); } finally { this.internalStop(); }
+        } finally {
+            this.status = LoadStatus.WAIT;
         }
-        this.status = LoadStatus.WAIT;
-
-        this.removeLoadingListeners();
-
-        this.internalStop();
     }
 
-    protected internalStop(): void {
-        // Override if needed
+    destruction(): void {
+        if (this.isDisposed) return;
+        const queued = queueAdmission.delete(this);
+        try {
+            this.stop();
+            if (queued && this.status === LoadStatus.WAIT) {
+                this.errorData = {errorCode:"DISPOSED"};
+                this.status = LoadStatus.ERROR;
+            }
+            this.dispatchEvent(LoadEvent.DISPOSE);
+        } finally {
+            super.destruction();
+        }
     }
 
-    protected addLoadingListeners(): void {
-        // Override if needed
-    }
-
-    protected removeLoadingListeners(): void {
-        this.eventListenerHelper.removeAllListeners();
-    }
-
+    protected internalStop(): void {}
+    protected addLoadingListeners(): void {}
+    protected removeLoadingListeners(): void { this.eventListenerHelper.removeAllListeners(); }
 
     protected processLoadingProgress(progress: number): void {
-        this.progress = progress;
-
+        if (!this.isCurrentAttempt(this.startPromise) || !Number.isFinite(progress)) return;
+        this.progress = Math.max(0, Math.min(1, progress));
         this.dispatchEvent(LoadEvent.PROGRESS);
     }
 
     protected processLoadingComplete(sourceData: any, data: any): void {
+        const attempt = this.startPromise;
+        if (!this.isCurrentAttempt(attempt)) return;
         this.sourceData = sourceData;
         this.data = data;
-        this.status = LoadStatus.COMPLETE;
-
-        LoadResourcesCache.add(this.config.id, data);
-
+        if (!this.isCurrentAttempt(attempt)) return;
         this.removeLoadingListeners();
-        
-        this.dispatchEvent(LoadEvent.COMPLETE);
+        LoadResourcesCache.add(this.config.id, data);
+        this.progress = 1;
         this.startPromiseResolve();
+        try { this.status = LoadStatus.COMPLETE; }
+        finally { this.dispatchEvent(LoadEvent.COMPLETE); }
     }
 
     protected processLoadingError(errorData: IErrorVO): void {
+        if (!this.isCurrentAttempt(this.startPromise)) return;
         this.errorData = errorData;
-        this.status = LoadStatus.ERROR;
-
         this.removeLoadingListeners();
-
-        this.dispatchEvent(LoadEvent.ERROR);
         this.startPromiseReject(errorData);
+        try { this.status = LoadStatus.ERROR; }
+        finally { this.dispatchEvent(LoadEvent.ERROR); }
     }
 
-    public getIsSuccess(): boolean {
-        return !this.errorData;
-    }
-
-    get status(): LoadStatus {
-        return this._status;
-    }
+    public getIsSuccess(): boolean { return this.status === LoadStatus.COMPLETE; }
+    get status(): LoadStatus { return this._status; }
     set status(value: LoadStatus) {
-        if (value === this.status) {
-            return;
-        }
-
+        if (value === this._status) return;
         this._status = value;
-
         this.dispatchEvent(LoadStatusEvent.STATUS_CHANGE);
     }
-
-    /*public onComplete(data: any): void {
-        this.success = true;
-
-        this.data = data;
-
-        this.dispatchEvent(LoadItemEvent.COMPLETE);
-    }
-
-    public onError(errorCode: string): void {
-        this.success = false;
-        this.errorCode = errorCode;
-
-        this.dispatchEvent(LoadItemEvent.ERROR);
-    }
-
-    public onProgress(progress: number): void {
-        this.progress = progress;
-
-        this.dispatchEvent(LoadItemEvent.PROGRESS);
-    }*/
 }

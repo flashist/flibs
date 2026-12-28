@@ -1,5 +1,3 @@
-import { ObjectTools } from "@flashist/fcore";
-
 import { DisplayObjectContainer } from "../DisplayObjectContainer";
 import { IResizeConfig } from "./IResizeConfig";
 import { ScaleSide } from "./ScaleSide";
@@ -12,9 +10,10 @@ export class DisplayResizeTools {
         height: number,
         config?: IResizeConfig): void {
 
-        let tempScale: number = DisplayResizeTools.getScale(
-            object.width,
-            object.height,
+        const bounds = object.getLocalBounds();
+        const tempScale = DisplayResizeTools.getScale(
+            bounds.width,
+            bounds.height,
             width,
             height,
             config
@@ -29,33 +28,10 @@ export class DisplayResizeTools {
         targetHeight: number,
         config?: IResizeConfig): number {
 
-        let result: number = 1;
-
-        if (!config) {
-            config = {};
-        }
-
-        if (targetWidth > 0 && targetHeight > 0) {
-
-            if (config.upscaleAllowed || origWidth > targetWidth || origHeight > targetHeight) {
-
-                const maxDelta: number = targetWidth / targetHeight;
-                const objDelta: number = origWidth / origHeight;
-
-                if ((objDelta <= maxDelta && config.scaleByMinSide) || (objDelta > maxDelta && !config.scaleByMinSide)) {
-                    /*object.width = width;
-                    object.scale.y = object.scale.x;*/
-                    result = targetWidth / origWidth;
-
-                } else {
-                    /*object.height = height;
-                    object.scale.x = object.scale.y;*/
-                    result = targetHeight / origHeight;
-                }
-            }
-        }
-
-        return result;
+        const side = this.getScaleSide(origWidth, origHeight, targetWidth, targetHeight, config);
+        if (side === ScaleSide.WIDTH) return targetWidth / origWidth;
+        if (side === ScaleSide.HEIGHT) return targetHeight / origHeight;
+        return 1;
     }
 
     public static getScaleSide(
@@ -65,28 +41,13 @@ export class DisplayResizeTools {
         targetHeight: number,
         config?: IResizeConfig): ScaleSide {
 
-        let result: ScaleSide = ScaleSide.NONE;
-
-        if (!config) {
-            config = {};
+        if (![origWidth, origHeight, targetWidth, targetHeight].every(n => Number.isFinite(n) && n > 0)) {
+            return ScaleSide.NONE;
         }
-
-        if (targetWidth > 0 && targetHeight > 0) {
-
-            if (config.upscaleAllowed || origWidth > targetWidth || origHeight > targetHeight) {
-
-                const maxDelta: number = targetWidth / targetHeight;
-                const objDelta: number = origWidth / origHeight;
-
-                if ((objDelta <= maxDelta && config.scaleByMinSide) || (objDelta > maxDelta && !config.scaleByMinSide)) {
-                    result = ScaleSide.WIDTH;
-
-                } else {
-                    result = ScaleSide.HEIGHT;
-                }
-            }
+        if (!config?.upscaleAllowed && origWidth <= targetWidth && origHeight <= targetHeight) {
+            return ScaleSide.NONE;
         }
-
-        return result;
+        const wider = origWidth / origHeight > targetWidth / targetHeight;
+        return wider !== !!config?.scaleByMinSide ? ScaleSide.WIDTH : ScaleSide.HEIGHT;
     }
 }

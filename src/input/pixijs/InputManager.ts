@@ -1,25 +1,22 @@
-﻿import { JSMouseEvent, IEventDispatcher, JSKeyboardEvent, BaseObject, Dictionary, AssociativeArray } from "@flashist/fcore";
-import {
-    FApp,
-    InteractiveEvent,
-    Point
-} from "../../index";
+﻿import { JSMouseEvent, JSKeyboardEvent, BaseObject, AssociativeArray } from "@flashist/fcore";
+import { FApp } from "../../display/pixijs/custom/FApp";
+import { InteractiveEvent } from "../../display/pixijs/display/events/InteractiveEvent";
+import { Point } from "../../geom/pixijs/Point";
 
 import { InputManagerEvent } from "./InputManagerEvent";
 import { InputManagerEventData } from "./InputManagerEventData";
 import { IPointerVO } from "./IPointerVO";
-import { FederatedPointerEvent } from "pixi.js";
+import { FederatedPointerEvent, UPDATE_PRIORITY } from "pixi.js";
 
 export class InputManager extends BaseObject {
 
     protected static _instance: InputManager;
 
-    private pressedKeyCodes: any = {};
-    private prevPressedKeyCodes: any = {};
-    private justPressedKeyCodes: any = {};
-    private justReleasedKeyCodes: any = {};
-
-    private isKeysDataChanged: boolean;
+    private readonly pressedKeyCodes = new Set<string>();
+    private readonly justPressedKeyCodes = new Set<string>();
+    private readonly justReleasedKeyCodes = new Set<string>();
+    private owner: FApp;
+    private unsubscribe: () => void;
 
     private lastGlobalInteractionPos: Point;
 
@@ -30,50 +27,55 @@ export class InputManager extends BaseObject {
 
     private activePointers: AssociativeArray<IPointerVO> = new AssociativeArray<IPointerVO>();
 
-    protected constructor(...args) {
-        super(...args)
+    protected constructor(...args: unknown[]) {
+        super(BaseObject.DEFER_INITIALIZATION);
+        this.initializeBaseObject(...args);
+        this.unsubscribe = FApp.onInstanceChange(() => this.addListeners());
     }
 
     protected addListeners(): void {
         super.addListeners();
-
-        /*document.addEventListener(JSKeyboardEvent.KEY_DOWN, this.onKeyDown);
-         document.addEventListener(JSKeyboardEvent.KEY_UP, this.onKeyUp);*/
-
-        var documentAny: any = (document as any);
-        var documentDispatcher: IEventDispatcher<Event> = (documentAny as IEventDispatcher<Event>);
-        this.eventListenerHelper.addEventListener(documentDispatcher, JSKeyboardEvent.KEY_DOWN, this.onKeyDown);
-        // this.eventListenerHelper.addEventListener(documentDispatcher, JSKeyboardEvent.KEY_PRESS, this.onKeyPress);
-        this.eventListenerHelper.addEventListener(documentDispatcher, JSKeyboardEvent.KEY_UP, this.onKeyUp);
-        // this.eventListenerHelper.addEventListener(SharedTicker, TickerEvent.TICK, this.onTick);
-
-        this.eventListenerHelper.addEventListener(documentDispatcher, JSMouseEvent.MOUSE_WHEEL, this.onMouseWheel);
-
-        this.eventListenerHelper.addEventListener(
-            FApp.instance.stage,
-            InteractiveEvent.DOWN,
-            this.onStageDown
-        );
-
-        this.eventListenerHelper.addEventListener(
-            FApp.instance.stage,
-            InteractiveEvent.UP,
-            this.onStageUp
-        );
-
-        this.eventListenerHelper.addEventListener(
-            FApp.instance.stage,
-            InteractiveEvent.MOVE,
-            this.onStageMove
-        );
-
-        FApp.instance.ticker.add(this.onTick, this);
+        const app = this.owner = FApp.instance;
+        if (!app) return;
+        const listeners = this.eventListenerHelper;
+        listeners.addEventListener(document, JSKeyboardEvent.KEY_DOWN, this.onKeyDown);
+        listeners.addEventListener(document, JSKeyboardEvent.KEY_UP, this.onKeyUp);
+        listeners.addEventListener(document, JSMouseEvent.MOUSE_WHEEL, this.onMouseWheel);
+        listeners.addEventListener(window, "blur", this.resetInput);
+        listeners.addEventListener(document, "visibilitychange", () => {
+            if (document.hidden) this.resetInput();
+        });
+        listeners.addEventListener(app.stage, InteractiveEvent.DOWN, this.onStageDown);
+        listeners.addEventListener(app.stage, InteractiveEvent.MOVE, this.onStageMove);
+        for (const event of [InteractiveEvent.UP, InteractiveEvent.UP_OUTSIDE, InteractiveEvent.CANCEL]) {
+            listeners.addEventListener(app.stage, event, this.onStageUp);
+        }
+        // Let normal gameplay callbacks see edge flags for one frame.
+        app.ticker.add(this.onTick, this, UPDATE_PRIORITY.LOW - 1);
     }
 
     protected removeListeners(): void {
+        this.owner?.ticker?.remove(this.onTick, this);
+        this.owner = null;
         super.removeListeners();
+        this.resetInput();
+    }
 
-        FApp.instance.ticker.remove(this.onTick, this);
+    private resetInput(): void {
+        this.stopHoldTimeout();
+        this.activePointers.reset();
+        this.pressedKeyCodes.clear();
+        this.justPressedKeyCodes.clear();
+        this.justReleasedKeyCodes.clear();
+        this.lastGlobalInteractionPos = null;
+        this.endHold();
+        this.isHoldJustStopped = false;
+    }
+
+    public destruction(): void {
+        this.unsubscribe?.();
+        if (InputManager._instance === this) InputManager._instance = null;
+        super.destruction();
     }
 
     protected onMouseWheel(event: WheelEvent): void {
@@ -86,23 +88,25 @@ export class InputManager extends BaseObject {
         this.stopHoldTimeout();
         this.endHold();
 
-        this.lastGlobalInteractionPos = FApp.instance.getGlobalInteractionPosition();
+        this.lastGlobalInteractionPos = new Point(event.globalX, event.globalY);
         this.dispatchEvent(InputManagerEvent.STAGE_UP, this.lastGlobalInteractionPos);
     }
 
     protected onStageDown(event: FederatedPointerEvent): void {
         this.updatePointer(event.pointerId, event.globalX, event.globalY);
 
-        this.startHoldWithTimeout(event);
+        if (this.activePointers.length === 1) this.startHoldWithTimeout(event);
 
-        this.lastGlobalInteractionPos = FApp.instance.getGlobalInteractionPosition();
+        this.lastGlobalInteractionPos = new Point(event.globalX, event.globalY);
         this.dispatchEvent(InputManagerEvent.STAGE_DOWN, this.lastGlobalInteractionPos);
     }
 
     protected onStageMove(event: FederatedPointerEvent): void {
-        this.updatePointer(event.pointerId, event.globalX, event.globalY);
+        if (this.activePointers.containsKey(String(event.pointerId))) {
+            this.updatePointer(event.pointerId, event.globalX, event.globalY);
+        }
 
-        this.lastGlobalInteractionPos = FApp.instance.getGlobalInteractionPosition();
+        this.lastGlobalInteractionPos = new Point(event.globalX, event.globalY);
         this.dispatchEvent(InputManagerEvent.MOVE, this.lastGlobalInteractionPos);
     }
 
@@ -111,98 +115,48 @@ export class InputManager extends BaseObject {
     }
 
     protected onKeyDown(event: KeyboardEvent): void {
-        //CustomLogger.log("InputManager | onKeyDown __ event.event.keyCode: " + event.keyCode);
-
-        if (!this.pressedKeyCodes[event.code]) {
-            this.pressedKeyCodes[event.code] = true;
-
-            this.isKeysDataChanged = true;
-        }
-
-        this.updateInput();
-
-        let tempData: InputManagerEventData = new InputManagerEventData((event || window.event));
-        tempData.nativeKeyboardEvent = tempData.nativeEvent;
-
-        this.dispatchEvent(InputManagerEvent.KEY_DOWN, tempData);
-    }
-
-    /*protected onKeyPress(event: KeyboardEvent): void {
-        let tempData: InputManagerEventData = new InputManagerEventData((event || window.event));
-        tempData.nativeKeyboardEvent = tempData.nativeEvent;
-
-        this.dispatchEvent(InputManagerEvent.KEY_PRESS, tempData);
-    }*/
-
-    protected onKeyUp(event: KeyboardEvent): void {
-        if (this.pressedKeyCodes[event.code]) {
-            this.pressedKeyCodes[event.code] = false;
-
-            this.isKeysDataChanged = true;
-        }
-
-        this.updateInput();
-
-        let tempData: InputManagerEventData = new InputManagerEventData((event || window.event));
-        tempData.nativeKeyboardEvent = tempData.nativeEvent;
-
-        this.dispatchEvent(InputManagerEvent.KEY_UP, tempData);
-    }
-
-
-    protected updateInput(): void {
-        //CustomLogger.log("InputManager | updateInput __ START");
-        //CustomLogger.logCurrentTime();
-
-        if (this.isKeysDataChanged) {
-            this.isKeysDataChanged = false;
-
-            var keyCode: string;
-            for (keyCode in this.pressedKeyCodes) {
-                if (this.pressedKeyCodes[keyCode] && !this.prevPressedKeyCodes[keyCode]) {
-                    this.justPressedKeyCodes[keyCode] = true;
-                } else {
-                    this.justPressedKeyCodes[keyCode] = false;
-                }
-
-                if (!this.pressedKeyCodes[keyCode] && this.prevPressedKeyCodes[keyCode]) {
-                    this.justReleasedKeyCodes[keyCode] = true;
-                } else {
-                    this.justReleasedKeyCodes[keyCode] = false;
-                }
-
-                this.prevPressedKeyCodes[keyCode] = this.pressedKeyCodes[keyCode];
-            }
-
+        if (!this.pressedKeyCodes.has(event.code)) {
+            this.pressedKeyCodes.add(event.code);
+            this.justPressedKeyCodes.add(event.code);
             this.dispatchEvent(InputManagerEvent.KEYS_DATA_CHANGE);
         }
-
-        // When the tick is over, consider that the hold behaviour is not JUST stopped
-        if (this.isHoldJustStopped) {
-            this.isHoldJustStopped = false;
-        }
-
-        //CustomLogger.logCurrentTime();
-        //CustomLogger.log("InputManager | updateInput __ END");
+        const data = new InputManagerEventData(event);
+        data.nativeKeyboardEvent = event;
+        this.dispatchEvent(InputManagerEvent.KEY_DOWN, data);
     }
 
+    protected onKeyUp(event: KeyboardEvent): void {
+        if (this.pressedKeyCodes.delete(event.code)) {
+            this.justReleasedKeyCodes.add(event.code);
+            this.dispatchEvent(InputManagerEvent.KEYS_DATA_CHANGE);
+        }
+        const data = new InputManagerEventData(event);
+        data.nativeKeyboardEvent = event;
+        this.dispatchEvent(InputManagerEvent.KEY_UP, data);
+    }
 
-    public checkIfKeyCodeJustPressed(keyCode: string): Boolean {
-        return this.justPressedKeyCodes[keyCode];
+    protected updateInput(): void {
+        this.justPressedKeyCodes.clear();
+        this.justReleasedKeyCodes.clear();
+        this.isHoldJustStopped = false;
+    }
+
+    public checkIfKeyCodeJustPressed(keyCode: string): boolean {
+        return this.justPressedKeyCodes.has(keyCode);
     }
 
     public checkIfKeyCodeJustReleased(keyCode: string): boolean {
-        return this.justReleasedKeyCodes[keyCode];
+        return this.justReleasedKeyCodes.has(keyCode);
     }
 
     public checkIfKeyCodeDown(keyCode: string): boolean {
-        return this.pressedKeyCodes[keyCode];
+        return this.pressedKeyCodes.has(keyCode);
     }
 
     public checkIfAnyCodeDown(keyCodes: string[]): boolean {
         return keyCodes.some(
             (code: string) => {
-                return !!this.pressedKeyCodes[code];
+                return this.pressedKeyCodes.has(code);
             }
         )
     }
@@ -210,7 +164,7 @@ export class InputManager extends BaseObject {
     public checkIfAnyCodeJustPressed(keyCodes: string[]): boolean {
         return keyCodes.some(
             (code: string) => {
-                return !!this.justPressedKeyCodes[code];
+                return this.justPressedKeyCodes.has(code);
             }
         )
     }
@@ -218,7 +172,7 @@ export class InputManager extends BaseObject {
     public checkIfAnyCodeJustReleased(keyCodes: string[]): boolean {
         return keyCodes.some(
             (code: string) => {
-                return !!this.justReleasedKeyCodes[code];
+                return this.justReleasedKeyCodes.has(code);
             }
         )
     }
@@ -274,13 +228,14 @@ export class InputManager extends BaseObject {
     protected commitPointerData(): void {
         if (this.activePointers.length > 1) {
             if (this.isHoldCancelOnMultitouch) {
+                this.stopHoldTimeout();
                 this.endHold();
             }
         }
     }
 
     public getActivePointers(): IPointerVO[] {
-        return this.activePointers.getAllItems().concat();
+        return this.activePointers.getAllItems();
     }
 
     // HOLD
@@ -304,13 +259,18 @@ export class InputManager extends BaseObject {
         this.dispatchEvent(InputManagerEvent.HOLD_END);
     }
 
-    protected holdStartTimeout: any;
+    protected holdStartTimeout: ReturnType<typeof setTimeout>;
     protected startHoldWithTimeout(event: FederatedPointerEvent): void {
         this.stopHoldTimeout();
 
+        // Pixi recycles pointer events after dispatch. Snapshot the coordinates too.
+        const snapshot = Object.assign(Object.create(Object.getPrototypeOf(event)), event);
+        for (const key of ["global", "client", "screen", "page", "movement", "offset"]) {
+            if (snapshot[key]?.clone) snapshot[key] = snapshot[key].clone();
+        }
         this.holdStartTimeout = setTimeout(
             () => {
-                this.startHold(event);
+                this.startHold(snapshot);
             },
             this.holdStartDelay
         );

@@ -3,15 +3,12 @@ import { StringTools } from "@flashist/fcore";
 import { HowlerSound } from "../../../sounds/howler/HowlerSound";
 import { HowlerSoundEvent } from "../../../sounds/howler/HowlerSoundEvent";
 import { AbstractSoundLoadItem } from "../../abstract/item/AbstractSoundLoadItem";
-import { getInstance, SoundsManager } from "../../../index";
+import { getInstance } from "../../../servicelocator/ServiceLocatorShortcuts";
+import { SoundsManager } from "../../../sounds/howler/HowlerSoundsManager";
 
 
 export class HowlerSoundLoadItem<DataType extends any = any> extends AbstractSoundLoadItem<DataType> {
 
-    // TODO: figure out how it would be possible to separate sounds and loading-sounds classes,
-    // at least without using injection, as injection might not be prepared for the sounds manager
-    // if we remove injection here, we might add injection to the sounds manager itself,
-    // but it would not resolve the problem, only relocate it
     protected soundsManager: SoundsManager = getInstance(SoundsManager);
 
     public sound: HowlerSound;
@@ -19,6 +16,10 @@ export class HowlerSoundLoadItem<DataType extends any = any> extends AbstractSou
     protected internalPrepare(): void {
         super.internalPrepare();
 
+        this.createSound();
+    }
+
+    private createSound(): void {
         let src: string | string[] = this.config.src;
         if (this.config.extensions && this.config.extensions.length) {
             src = [];
@@ -50,73 +51,48 @@ export class HowlerSoundLoadItem<DataType extends any = any> extends AbstractSou
         this.sound.engineSound.load();
     }
 
+    private onLoaded: () => void;
+    private onFailed: (id: number, error: unknown) => void;
+
     protected internalStop(): void {
         super.internalStop();
-
-        if (this.sound) {
-            this.sound.destruction();
-        }
+        this.sound?.destruction();
     }
+
+    destruction(): void {
+        super.destruction();
+        // A successfully registered sound belongs to the sound manager.
+        if (!this.isRegistered) this.sound?.destruction();
+    }
+
+    private isRegistered = false;
 
     protected addLoadingListeners(): void {
         super.addLoadingListeners();
-
-        /*this.fileCompleteBinding = this.loader.onLoad.add(
-            (loader: loaders.Loader, resource: loaders.Resource) => {
-                console.log(args);
-            }
-        );*/
-        this.sound.engineSound.on(
-            HowlerSoundEvent.LOAD,
-            () => {
-                this.processLoadingComplete(this.sound.engineSound, this.sound.engineSound);
-            }
-        );
-        /*this.completeBinding = this.sound.onComplete.add(
-            (loader: PIXI.loaders.Loader, resourcesMap: {[key: string]: PIXI.loaders.Resource}) => {
-                this.processLoadingComplete(resourcesMap);
-            }
-        );*/
-
-        /*this.errorBinding = this.sound.onError.add(
-            (error: any, loader: PIXI.loaders.Loader, resource: PIXI.loaders.Resource) => {
-                this.processLoadingError(
-                    {
-                        data: error,
-                        errorCode: error.toString
-                    }
-                );
-            }
-        );*/
-        this.sound.engineSound.on(
-            HowlerSoundEvent.LOAD_ERROR,
-            (soundId: number, error: any) => {
-                this.processLoadingError({ errorCode: error, data: error });
-            }
-        );
+        if (!this.sound?.engineSound) this.createSound();
+        const attempt = this.startPromise;
+        const engine = this.sound.engineSound;
+        this.onLoaded = () => {
+            if (this.isCurrentAttempt(attempt)) this.processLoadingComplete(engine, engine);
+        };
+        this.onFailed = (_, error) => {
+            if (this.isCurrentAttempt(attempt)) this.processLoadingError({errorCode:String(error), data:error});
+        };
+        engine.on(HowlerSoundEvent.LOAD, this.onLoaded);
+        engine.on(HowlerSoundEvent.LOAD_ERROR, this.onFailed);
     }
 
     protected removeLoadingListeners(): void {
         super.removeLoadingListeners();
-
-        if (!this.sound) {
-            return;
-        }
-
-        /*this.sound.onProgress.detach(this.progressBinding);
-        // this.loader.onLoad.detach(this.fileCompleteBinding);
-        this.sound.onComplete.detach(this.completeBinding);
-        this.sound.onError.detach(this.errorBinding);*/
-        this.sound.engineSound.off(HowlerSoundEvent.LOAD);
-        this.sound.engineSound.off(HowlerSoundEvent.LOAD_ERROR);
+        const engine = this.sound?.engineSound;
+        if (this.onLoaded) engine?.off(HowlerSoundEvent.LOAD, this.onLoaded);
+        if (this.onFailed) engine?.off(HowlerSoundEvent.LOAD_ERROR, this.onFailed);
+        this.onLoaded = this.onFailed = undefined;
     }
 
     protected processLoadingComplete(sourceData: any, data: any): void {
-        this.soundsManager.registerSound(
-            this.config.id,
-            this.sound
-        );
-
+        this.soundsManager.registerSound(this.config.id, this.sound);
+        this.isRegistered = true;
         super.processLoadingComplete(sourceData, data);
     }
 }

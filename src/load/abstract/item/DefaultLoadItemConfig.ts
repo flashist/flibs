@@ -26,12 +26,6 @@ export class DefaultLoadItemConfig implements Partial<ILoadItemConfig> {
             }
         );
 
-        // Default load groups
-        if (!item.loadGroups) {
-            item.loadGroups = [];
-        }
-        if (item.loadGroups) {
-            item.loadGroups.push(DefaultLoadItemConfig.DEFAULT_LOAD_GROUP);
-        }
+        item.loadGroups = Array.from(new Set([...(item.loadGroups ?? []), this.DEFAULT_LOAD_GROUP]));
     }
 }

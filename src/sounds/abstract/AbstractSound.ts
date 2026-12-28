@@ -1,6 +1,5 @@
 import { BaseObject, Lock } from "@flashist/fcore";
 
-import { Howl } from "howler";
 import { gsap } from "gsap";
 
 import { ISoundConfig } from "./ISoundConfig";
@@ -10,6 +9,7 @@ export abstract class AbstractSound extends BaseObject {
 
     protected config: ISoundConfig;
     private _tweenVolumeValue: number;
+    private volumeTween: gsap.core.Tween;
 
     protected mutedLock: Lock;
     protected _muted: boolean;
@@ -30,17 +30,25 @@ export abstract class AbstractSound extends BaseObject {
     abstract stop(): void;
     abstract getVolume(): number;
 
+    public destruction(): void {
+        this.volumeTween?.kill();
+        this.volumeTween = undefined;
+        this.mutedLock.destruction();
+        super.destruction();
+    }
+
     public setVolume(value: number): void {
-        gsap.killTweensOf(this);
+        this.volumeTween?.kill();
+        this.volumeTween = undefined;
         this.internalSetVolume(value);
     }
     protected abstract internalSetVolume(value: number): void;
 
     public tweenVolume(volume: number, time: number, onComplete?: Function): void {
-        this.tweenVolumeValue = this.getVolume();
+        this._tweenVolumeValue = this.getVolume();
 
-        gsap.killTweensOf(this);
-        gsap.to(
+        this.volumeTween?.kill();
+        this.volumeTween = gsap.to(
             this,
             {
                 duration: time,

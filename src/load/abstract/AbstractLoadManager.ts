@@ -1,3 +1,4 @@
+import type {AbstractLoadFactory} from "./AbstractLoadFactory";
 import {ObjectTools, StringTools, AssociativeArray, BaseObject} from "@flashist/fcore";
 
 import {ILoadItemConfig} from "./item/ILoadItemConfig";
@@ -10,15 +11,14 @@ import {LoadStatus} from "./loadstatus/LoadStatus";
 
 export abstract class AbstractLoadManager extends BaseObject {
 
-    // protected defaultLoader: Loader = new Loader();
-    // protected loadersToGroupMap: {[key:string]: Loader} = {};
+    protected factory?: AbstractLoadFactory;
     protected loadersToIdMap: AssociativeArray<Loader>;
     protected loadGroupsToNameMap: AssociativeArray<LoadGroup>;
     protected loadItemsToIdMap: AssociativeArray<AbstractLoadItem>;
 
     protected substituteUrlParams: object = {};
 
-    protected construction(...args): void {
+    protected construction(...args: unknown[]): void {
         super.construction(...args);
 
         this.loadersToIdMap = new AssociativeArray();
@@ -30,7 +30,6 @@ export abstract class AbstractLoadManager extends BaseObject {
 
     public addLoader(loader: Loader): void {
         this.loadersToIdMap.push(loader, loader.id);
-        // this.addLoaderListeners(loader);
     }
 
     protected getLoader(loaderId?: string): Loader {
@@ -51,81 +50,38 @@ export abstract class AbstractLoadManager extends BaseObject {
     }
 
     public getAllLoaders(): Loader[] {
-        return this.loadersToIdMap.getAllItems().concat();
+        return this.loadersToIdMap.getAllItems();
     }
 
     public load<DataType extends any = any>(itemConfig: ILoadItemConfig): AbstractLoadItem<DataType> {
-        if (this.loadItemsToIdMap.getItem(itemConfig.id)) {
-            console.warn("AbstractLoadManager | add __ WARNING! Item with the same id already exists. item:", itemConfig);
+        if (this.isDisposed) throw new Error("Load manager is disposed");
+        const config = {...itemConfig};
+        DefaultLoadItemConfig.addDefaultData(config);
+        const loader = this.getLoader(config.loader);
+        const previous = this.loadItemsToIdMap.getItem(config.id);
+        if (previous && this.getLoader(previous.config.loader) !== loader) {
+            throw new Error("Load ID already belongs to another queue: " + config.id);
         }
+        const item = loader.add(config, this.factory);
+        this.loadItemsToIdMap.push(item, config.id);
+        item.config.loadGroups = Array.from(new Set([...(item.config.loadGroups ?? []), ...config.loadGroups]));
+        this.addItemToLoadGroups(item);
+        return item;
+    }
 
-        DefaultLoadItemConfig.addDefaultData(itemConfig);
-
-        let tempLoader: Loader = this.getLoader(itemConfig.loader);
-
-        const loadItem: AbstractLoadItem = tempLoader.add(itemConfig);
-        this.loadItemsToIdMap.push(loadItem, itemConfig.id);
-
-        this.addItemToLoadGroups(loadItem);
-        // this.addItemListeners(loadItem);
-        // this.updateLoadGroupStatusesForItem(loadItem);
-
-        return loadItem;
+    public destruction(): void {
+        if (this.isDisposed) return;
+        super.destruction();
+        for (const group of this.loadGroupsToNameMap.getAllItems()) group.destruction();
+        for (const loader of this.getAllLoaders()) loader.destruction();
+        this.loadGroupsToNameMap.reset();
+        this.loadersToIdMap.reset();
+        this.loadItemsToIdMap.reset();
     }
 
     public getLoadItem(id: string): AbstractLoadItem {
         return this.loadItemsToIdMap.getItem(id);
     }
-
-    // protected addLoaderListeners(loader: Loader): void {
-    //     /*this.eventListenerHelper.addEventListener(
-    //         loader,
-    //         LoadEvent.PROGRESS,
-    //         () => {
-    //             this.dispatchEvent(LoadManagerEvent.LOADER_PROGRESS, loader.id);
-    //         }
-    //     );
-    //
-    //     this.eventListenerHelper.addEventListener(
-    //         loader,
-    //         LoadEvent.COMPLETE,
-    //         () => {
-    //             this.dispatchEvent(LoadManagerEvent.LOADER_COMPLETE, loader.id);
-    //         }
-    //     );
-    //
-    //     /!*this.eventListenerHelper.addEventListener(
-    //         loader,
-    //         LoaderEvent.ITEM_COMPLETE,
-    //         (item: AbstractLoadItem) => {
-    //             this.dispatchEvent(LoadManagerEvent.LOADER_ITEM_COMPLETE, loader.id, item);
-    //         }
-    //     );*!/
-    //
-    //     this.eventListenerHelper.addEventListener(
-    //         loader,
-    //         LoadEvent.ERROR,
-    //         (item: AbstractLoadItem) => {
-    //             this.dispatchEvent(LoadManagerEvent.LOADER_ERROR, loader.id);
-    //         }
-    //     );*/
-    // }
-
-    // protected addItemListeners(item: AbstractLoadItem): void {
-    //     /*this.eventListenerHelper.addEventListener(
-    //         item,
-    //         LoadStatusEvent.STATUS_CHANGE,
-    //         () => {
-    //             this.updateLoadGroupStatusesForItem(item);
-    //         }
-    //     );*/
-    // }
-
-    // Groups
-    /*public getGroupStatus(group?: string): LoadStatus {
-        let tempLoader: Loader = this.getLoader(group);
-        return tempLoader.status;
-    }*/
 
     public getGroup(groupName: string): LoadGroup {
         let result: LoadGroup = this.loadGroupsToNameMap.getItem(groupName);
@@ -145,23 +101,9 @@ export abstract class AbstractLoadManager extends BaseObject {
         }
     }
 
-    /*protected updateLoadGroupStatusesForItem(item: AbstractLoadItem): void {
-        for (let groupName of item.config.loadGroups) {
-            const tempGroup: LoadGroup = this.getGroup(groupName);
-            tempGroup.updateLoadStatus();
-        }
-    }
-
-    protected triggerProgressEventForGroups(): void {
-        for (let groupName of item.config.loadGroups) {
-            const tempGroup: LoadGroup = this.getGroup(groupName);
-            tempGroup.updateLoadStatus();
-        }
-    }*/
-
-    public getLoadStatusForGroups(groupNames: string): LoadStatus {
+    public getLoadStatusForGroups(groupNames: string | readonly string[]): LoadStatus {
         const statuses: LoadStatus[] = [];
-        for (let name of groupNames) {
+        for (const name of typeof groupNames === "string" ? [groupNames] : groupNames) {
             const loadGroup: LoadGroup = this.getGroup(name);
             statuses.push(
                 loadGroup.status
@@ -169,7 +111,7 @@ export abstract class AbstractLoadManager extends BaseObject {
         }
 
         const result: LoadStatus = LoadStatusPriorityTools.getTopPriorityStatus(statuses);
-        return result;
+        return result ?? LoadStatus.WAIT;
     }
 
     public substituteUrlPlaceholders(sourceUrl: string): string {

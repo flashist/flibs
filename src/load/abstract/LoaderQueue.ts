@@ -1,67 +1,47 @@
 import {AssociativeArray} from "@flashist/fcore";
-
 import {AbstractLoadItem} from "./item/AbstractLoadItem";
 import {ILoadItemConfig} from "./item/ILoadItemConfig";
 import {LoadTools} from "../tools/LoadTools";
 
 export class LoaderQueue {
+    public items = new AssociativeArray<AbstractLoadItem>();
+    public itemsToLoad = new AssociativeArray<AbstractLoadItem>();
+    public loadedItems = new AssociativeArray<AbstractLoadItem>();
+    protected isNeedSort = false;
+    private readonly keysById = new Map<string,string>();
 
-    public items: AssociativeArray<AbstractLoadItem> = new AssociativeArray<AbstractLoadItem>();
-    public itemsToLoad: AssociativeArray<AbstractLoadItem> = new AssociativeArray<AbstractLoadItem>();
-    public loadedItems: AssociativeArray<AbstractLoadItem> = new AssociativeArray<AbstractLoadItem>();
-
-    protected isNeedSort:boolean;
-
-    public add(item: AbstractLoadItem): void {
+    public add(item: AbstractLoadItem, original = item.config): void {
+        if (this.get(original)) return;
+        const key = LoadTools.getUniqueLoadingId(original);
+        this.keysById.set(original.id, key);
         this.isNeedSort = true;
-
-        this.items.push(
-            item,
-            LoadTools.getUniqueLoadingId(item.config)
-        );
-        this.itemsToLoad.push(
-            item,
-            LoadTools.getUniqueLoadingId(item.config)
-        );
+        this.items.push(item, key);
+        this.itemsToLoad.push(item, key);
     }
 
     public get(config: ILoadItemConfig): AbstractLoadItem {
-        const tempId: string = LoadTools.getUniqueLoadingId(config);
-        return this.items.getItem(tempId);
+        const key = this.keysById.get(config.id);
+        if (!key) return undefined;
+        if (this.items.getItem(key).config !== config && key !== LoadTools.getUniqueLoadingId(config)) {
+            throw new Error("Conflicting load configuration for " + config.id);
+        }
+        return this.items.getItem(key);
     }
 
-    public getNextToLoad(): AbstractLoadItem {
-        if (this.isNeedSort) {
-            this.sortItems();
-        }
-
-        return this.itemsToLoad.getItemByIndex(0);
+    public getNextToLoad(ready?: (item: AbstractLoadItem) => boolean): AbstractLoadItem {
+        if (this.isNeedSort) this.sortItems();
+        return ready ? this.itemsToLoad.getAllItems(false).find(ready) : this.itemsToLoad.getItemByIndex(0);
     }
 
     protected sortItems(): void {
-        this.itemsToLoad.sort(
-            (item1: AbstractLoadItem, item2: AbstractLoadItem): number => {
-                let result: number = 0;
-
-                if (item1.config.priority && item2.config.priority) {
-                    if (item1.config.priority > item2.config.priority) {
-                        result = -1;
-                    } else if (item1.config.priority < item2.config.priority) {
-                        result = 1;
-                    }
-                }
-
-                return result;
-            }
-        );
+        this.isNeedSort = false;
+        this.itemsToLoad.sort((a,b) => (b.config.priority ?? 0) - (a.config.priority ?? 0));
     }
 
     public onItemLoad(item: AbstractLoadItem): void {
-        if (this.items.indexOf(item) === -1) {
-            return;
-        }
-
-        this.itemsToLoad.remove(item);
-        this.loadedItems.push(item, LoadTools.getUniqueLoadingId(item.config));
+        const key = this.keysById.get(item.config.id);
+        if (!key || this.itemsToLoad.getItem(key) !== item) return;
+        this.itemsToLoad.removeByKey(key);
+        this.loadedItems.push(item, key);
     }
 }

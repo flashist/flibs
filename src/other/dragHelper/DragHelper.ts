@@ -1,10 +1,9 @@
 import { BaseObject, EventListenerHelper, NumberTools } from "@flashist/fcore";
 
-import {
-    Container,
-    InputManager,
-    InteractiveEvent, Point
-} from "../../index";
+import { Container } from "../../display/pixijs/display/Container";
+import { InputManager } from "../../input/pixijs/InputManager";
+import { InteractiveEvent } from "../../display/pixijs/display/events/InteractiveEvent";
+import { Point } from "../../geom/pixijs/Point";
 
 import { FederatedPointerEvent } from "pixi.js";
 import { DragHelperEvent } from "./DragHelperEvent";

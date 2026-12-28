@@ -1,4 +1,4 @@
-import * as WebFont from "webfontloader";
+import type * as WebFont from "webfontloader";
 
 import { AbstractLoadItem } from "../../abstract/item/AbstractLoadItem";
 import { IFontLoadItemConfig } from "../../abstract/item/IFontLoadItemConfig";
@@ -9,74 +9,64 @@ export class FontLoadItem<DataType extends any = any> extends AbstractLoadItem<D
 
     protected fontLoadingConfig: WebFont.Config;
 
-    protected internalPrepare(): void {
-
-        super.internalPrepare();
-
-        // Applying CSS to HTML
-        let style: any = document.createElement("style");
-        style.type = "text/css";
-        let fontRule: string = this.generateFontFaceRule();
-        document.getElementsByTagName('head')[0].appendChild(style);
-        style.sheet.insertRule(fontRule);
-
-        this.fontLoadingConfig = {
-            custom: {
-                families: [this.config.fontFace["font-family"]]
-            },
-            timeout: (this.config.timeout || 10000)
-        };
-    }
+    private probe: HTMLParagraphElement;
+    private timer: ReturnType<typeof setTimeout>;
+    private style: HTMLStyleElement;
 
     protected internalStart(): void {
         super.internalStart();
-
-        WebFont.load(this.fontLoadingConfig);
-    }
-
-    protected internalStop(): void {
-        super.internalStop();
-
-        // TODO: find a way to stop font loading, not sure it's possible, for now could be ignored
+        const attempt = this.startPromise;
+        this.style = document.createElement("style");
+        document.head.appendChild(this.style);
+        this.style.sheet.insertRule(this.generateFontFaceRule());
+        // Fetch the optional adapter only when a font is actually requested.
+        import("webfontloader").then(module => {
+            if (this.isCurrentAttempt(attempt)) (module.default ?? module).load(this.fontLoadingConfig);
+        }).catch(error => {
+            if (this.isCurrentAttempt(attempt)) this.processLoadingError({data:error});
+        });
     }
 
     protected addLoadingListeners(): void {
         super.addLoadingListeners();
-        
-        this.fontLoadingConfig.fontloading = (familyName: string, fontValidationDescription: string) => {
-            console.log("FontLoadItem | fontloading __ familyName: ", familyName);
+        const attempt = this.startPromise;
+        const face = this.config.fontFace;
+        this.fontLoadingConfig = {
+            custom: {families:[face["font-family"]]},
+            timeout: this.config.timeout || 10000,
+            fontloading: () => {
+                if (!this.isCurrentAttempt(attempt) || this.probe) return;
+                const probe = this.probe = document.createElement("p");
+                Object.assign(probe.style, {
+                    fontFamily: face["font-family"], fontWeight: face["font-weight"],
+                    fontStyle: face["font-style"], fontSize:"0px", visibility:"hidden"
+                });
+                probe.textContent = ".";
+                document.body.appendChild(probe);
+            },
+            fontactive: family => {
+                if (!this.isCurrentAttempt(attempt)) return;
+                clearTimeout(this.timer);
+                this.timer = setTimeout(() => {
+                    if (!this.isCurrentAttempt(attempt)) return;
+                    // The active face must remain available after completion.
+                    this.style = undefined;
+                    this.processLoadingComplete(family, family);
+                }, 500);
+            },
+            fontinactive: family => {
+                if (this.isCurrentAttempt(attempt)) this.processLoadingError({data:family});
+            }
+        };
+    }
 
-            // THIS IS MAGIC!
-            // We're creating virtually invisible p tag in order to force browsers
-            // to prepare the font for later usage
-            var el = document.createElement('p');
-            el.style.fontFamily = this.config.fontFace["font-family"];
-            el.style.fontWeight = this.config.fontFace["font-weight"];
-            el.style.fontStyle = this.config.fontFace["font-style"];
-            el.style.fontSize = "0px";
-            el.style.visibility = "hidden";
-            el.innerHTML = '.';
-            //
-            document.body.appendChild(el);
-        };
-        this.fontLoadingConfig.fontactive = (familyName: string, fontValidationDescription: string) => {
-            console.log("FontLoadItem | fontactive __ familyName: ", familyName);
-            // Give browser some time to prepare fonts for using
-            setTimeout(
-                () => {
-                    this.processLoadingComplete(familyName, familyName);
-                },
-                500
-            );
-        };
-        this.fontLoadingConfig.fontinactive = (familyName: string, fontValidationDescription: string) => {
-            console.log("FontLoadItem | fontinactive __ familyName: ", familyName);
-            this.processLoadingError(
-                {
-                    data: familyName
-                }
-            );
-        };
+    protected removeLoadingListeners(): void {
+        clearTimeout(this.timer);
+        this.probe?.remove();
+        this.style?.remove();
+        this.probe = undefined;
+        this.style = undefined;
+        super.removeLoadingListeners();
     }
 
     protected generateFontFaceRule(): string {
@@ -98,12 +88,12 @@ export class FontLoadItem<DataType extends any = any> extends AbstractLoadItem<D
                 url('${filepathWithoutExtension}.svg#${fileNameWithoutExtension}') format('svg'),
                 url('${filepathWithoutExtension}.eot?#iefix') format('embedded-opentype');`;
 
-        for (let propName in this.config.fontFace) {
+        for (const [propName, value] of Object.entries(this.config.fontFace)) {
             if (propName == "font-family") {
-                result += `${propName}: "${this.config.fontFace[propName]}";\n`;
+                result += `${propName}: "${value}";\n`;
 
             } else {
-                result += `${propName}: ${this.config.fontFace[propName]};\n`;
+                result += `${propName}: ${value};\n`;
             }
         }
 

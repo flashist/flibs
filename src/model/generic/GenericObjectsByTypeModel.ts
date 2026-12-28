@@ -13,9 +13,7 @@ export class GenericObjectsByTypeModel {
         commitItems = this.commitItems.bind(this);
 
         // For console debug
-        window["getItem"] = getItem;
-        window["getItemsForType"] = getItemsForType;
-        window["commitItems"] = commitItems;
+        if (typeof window !== "undefined") Object.assign(window, {getItem, getItemsForType, commitItems});
     }
 
     public commitItems(items: IGenericObjectVO[]): void {

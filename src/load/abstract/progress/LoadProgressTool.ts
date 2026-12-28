@@ -1,4 +1,6 @@
-import { AbstractLoadItem, ILoadProgressVO, LoadStatus } from "../../../index";
+import { AbstractLoadItem } from "../item/AbstractLoadItem";
+import type { ILoadProgressVO } from "./ILoadProgressVO";
+import { LoadStatus } from "../loadstatus/LoadStatus";
 
 export class LoadProgressTool {
     static getProgressForItems(items: AbstractLoadItem[]): ILoadProgressVO {
@@ -9,17 +11,19 @@ export class LoadProgressTool {
         let tempItemWeight: number;
         for (let singleItem of items) {
             tempItemWeight = singleItem.config.loadWeight;
-            if (!tempItemWeight) {
+            if (!Number.isFinite(tempItemWeight) || tempItemWeight <= 0) {
                 tempItemWeight = 1;
             }
 
             totalWeight += tempItemWeight;
             if (singleItem.status === LoadStatus.COMPLETE || singleItem.status === LoadStatus.ERROR) {
                 loadedWeight += tempItemWeight;
+            } else if (singleItem.status === LoadStatus.LOADING) {
+                loadedWeight += tempItemWeight * singleItem.progress;
             }
         }
 
-        const progress: number = loadedWeight / totalWeight;
+        const progress: number = totalWeight ? loadedWeight / totalWeight : 0;
 
         const result: ILoadProgressVO = {
             progress: progress,

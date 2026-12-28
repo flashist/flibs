@@ -1,4 +1,4 @@
-import { Align } from "../../../../../index";
+import { Align } from "../../../../../other/align/Align";
 
 export enum FLabelNativeStyleFontWeight {
     NORMAL = 'normal',

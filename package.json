@@ -1,8 +1,11 @@
 {
   "name": "@flashist/flibs",
-  "version": "0.0.385",
+  "version": "0.0.386",
   "scripts": {
-    "build": "rimraf dist && tsc && gulp copy-to-dist"
+    "build": "rimraf dist && tsc && gulp copy-to-dist",
+    "test": "vitest run",
+    "typecheck": "tsc -p tests/tsconfig.json",
+    "deps:local": "node scripts/use-local-builds.mjs"
   },
   "license": "MIT",
   "private": false,
@@ -13,7 +16,7 @@
   "main": "index.js",
   "typings": "index.d.ts",
   "dependencies": {
-    "@flashist/fcore": "^0.0.190",
+    "@flashist/fcore": "^0.0.194",
     "@types/howler": "^2.2.13",
     "@types/webfontloader": "^1.6.38",
     "howler": "^2.2.4",
@@ -21,15 +24,21 @@
   },
   "devDependencies": {
     "@esotericsoftware/spine-pixi-v8": "^4.3.17",
-    "@flashist/fbuildscripts": "^0.0.67",
+    "@flashist/fbuildscripts": "^0.0.68",
     "gsap": "^3.15.1",
     "gulp": "^5.0.1",
     "pixi.js": "^8.24.0",
     "rimraf": "^6.1.6",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "gsap": "^3.15.1",
     "pixi.js": "^8.24.0"
-  }
+  },
+  "sideEffects": [
+    "./gulpfile.js",
+    "./gulp/**",
+    "./servicelocator/ServiceLocatorShortcuts.js"
+  ]
 }

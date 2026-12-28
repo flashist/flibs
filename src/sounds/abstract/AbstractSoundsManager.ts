@@ -16,13 +16,14 @@ export abstract class AbstractSoundsManager extends BaseObject {
     private _isMuted: boolean;
 
     private _tweenVolumeValue: number;
+    private volumeTween: gsap.core.Tween;
 
     public defaultTweenTime: number;
     protected volume: number;
 
     protected isMutedToTagsMap: { [tag: string]: boolean };
 
-    protected construction(...args): void {
+    protected construction(...args: unknown[]): void {
         super.construction(...args);
 
         this.soundsToIdMap = new AssociativeArray<Sound>();
@@ -33,7 +34,7 @@ export abstract class AbstractSoundsManager extends BaseObject {
         this.defaultTweenTime = 0.5;
         this.volume = 1;
 
-        this.isMutedToTagsMap = {};
+        this.isMutedToTagsMap = Object.create(null);
 
         this.setVolume(this.volume);
 
@@ -41,9 +42,9 @@ export abstract class AbstractSoundsManager extends BaseObject {
     }
 
     public registerSound(id: string, sound: Sound): void {
+        if (this.soundsToIdMap.containsKey(id)) return;
         this.soundsToIdMap.push(sound, id);
-
-        this.commitTagsData();
+        this.updateSoundTags(sound);
     }
 
     public getSound(id: string): Sound {
@@ -134,29 +135,25 @@ export abstract class AbstractSoundsManager extends BaseObject {
             console.log("AbstractSoundsManager | commitData __ error: ", error);
         }
 
-        this.commitTagsData();
+    }
+
+    private updateSoundTags(sound: Sound): void {
+        if (sound.config.tags?.some(tag => this.getTagIsMuted(tag))) sound.addMutedLock(this);
+        else sound.removeMutedLock(this);
     }
 
     protected commitTagsData(): void {
-        this.soundsToIdMap.forEach(
-            (item: Sound) => {
-                let tempSoundIsMuted: boolean = false;
-                if (item.config.tags) {
-                    for (let singleTag of item.config.tags) {
-                        if (this.getTagIsMuted(singleTag)) {
-                            tempSoundIsMuted = true;
-                            break;
-                        }
-                    }
-                }
+        this.soundsToIdMap.forEach(sound => this.updateSoundTags(sound));
+    }
 
-                if (tempSoundIsMuted) {
-                    item.addMutedLock(this);
-                } else {
-                    item.removeMutedLock(this);
-                }
-            }
-        );
+    public destruction(): void {
+        if (this.isDisposed) return;
+        this.volumeTween?.kill();
+        this.volumeTween = undefined;
+        this.disableLock.destruction();
+        for (const sound of this.soundsToIdMap.getAllItems()) sound.removeMutedLock(this);
+        this.soundsToIdMap.reset();
+        super.destruction();
     }
 
     // VOLUME: START
@@ -166,7 +163,12 @@ export abstract class AbstractSoundsManager extends BaseObject {
     }
 
     public setVolume(value: number): void {
-        gsap.killTweensOf(this);
+        this.volumeTween?.kill();
+        this.volumeTween = undefined;
+        this.applyVolume(value);
+    }
+
+    private applyVolume(value: number): void {
         this.volume = value;
 
         this.dispatchEvent(SoundsManagerEvent.VOLUME_CHANGE);
@@ -180,10 +182,10 @@ export abstract class AbstractSoundsManager extends BaseObject {
             time = this.defaultTweenTime;
         }
 
-        this.tweenVolumeValue = this.getVolume();
+        this._tweenVolumeValue = this.getVolume();
 
-        gsap.killTweensOf(this);
-        gsap.to(
+        this.volumeTween?.kill();
+        this.volumeTween = gsap.to(
             this,
             {
                 duration: time,
@@ -208,7 +210,7 @@ export abstract class AbstractSoundsManager extends BaseObject {
         }
 
         this._tweenVolumeValue = value;
-        this.setVolume(this._tweenVolumeValue);
+        this.applyVolume(this._tweenVolumeValue);
     }
 
 

@@ -1,4 +1,5 @@
-import { DisplayObjectContainer, Container } from "../../../../index";
+import { DisplayObjectContainer } from "../DisplayObjectContainer";
+import { Container } from "../Container";
 
 export class DisplayTools {
     public static removeAllChildren(container: DisplayObjectContainer): void {
@@ -36,16 +37,19 @@ export class DisplayTools {
     }
 
     static addChildBefore(container: DisplayObjectContainer, child: Container, beforeTarget: Container): void {
-        if (beforeTarget.parent !== container) {
-            console.error("DisplayTools | addChildBefore __ ERROR! beforeTarget is not a child of the container!");
-            return;
-        }
-
-        const beforeTargetIndex: number = container.getChildIndex(beforeTarget);
-        const addIndex: number = beforeTargetIndex - 1;
-        DisplayTools.safeAddChildAt(container, child, addIndex);
+        DisplayTools.insertRelative(container, child, beforeTarget, 0);
     }
 
+    static addChildAfter(container: DisplayObjectContainer, child: Container, target: Container): void {
+        DisplayTools.insertRelative(container, child, target, 1);
+    }
+
+    private static insertRelative(container: Container, child: Container, target: Container, offset: number): void {
+        if (child === target || target?.parent !== container) return;
+        let index = container.getChildIndex(target);
+        if (child.parent === container && container.getChildIndex(child) < index) index--;
+        container.addChildAt(child, index + offset);
+    }
 
     static findParentInDisplayList(
         object: Container,
@@ -74,52 +78,4 @@ export class DisplayTools {
         return result;
 
     }
-
-    /*public static findChildByName<ChildType extends IDisplayObjectWrapper>(container:IDisplayObjectContainerWrapper,
-     childName:string,
-     isRecursive:boolean):ChildType {
-     var result:ChildType = EngineAdapter.instance.findChildByName<ChildType>(container.object, childName, isRecursive);
-     return result;
-     }*/
-
-    /*public static findChildrenByNamePart<ChildType extends IDisplayObjectWrapper>(container:IDisplayObjectContainerWrapper,
-     namePart:string,
-     isRecursive:boolean):DisplayObjectWithNameVO<ChildType>[] {
-
-     var result:DisplayObjectWithNameVO<ChildType>[] = EngineAdapter.instance.findChildrenByNamePart<ChildType>(
-     container.object,
-     namePart,
-     isRecursive
-     );
-
-     return result;
-     }
-
-
-     /!*public static scaleObject(object:IDisplayObjectContainerWrapper,
-     width:number,
-     height:number,
-     isNeedIncreaseSize:boolean = false,
-     scaleByMinSide:boolean = true):void {
-
-     if (object.width <= 0 || object.height <= 0) {
-     return;
-     }
-
-     if (!isNeedIncreaseSize && object.width <= width && object.height <= height) {
-     return;
-     }
-
-     var maxDelta:number = width / height;
-     var objDelta:number = object.width / object.height;
-
-     if ((objDelta > maxDelta && scaleByMinSide) || (objDelta <= maxDelta && !scaleByMinSide)) {
-     object.width = width;
-     object.scaleY = object.scaleX;
-
-     } else {
-     object.height = height;
-     object.scaleX = object.scaleY;
-     }
-     }*!/*/
 }

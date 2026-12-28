@@ -7,8 +7,8 @@ import { HowlerSoundLoadItem } from "./item/HowlerSoundLoadItem";
 import { PixiSpineLoadItem } from "./item/PixiSpineLoadItem";
 
 export class PreloadjsPixiLoadFactory extends AbstractLoadFactory {
-    constructor() {
-        super();
+    constructor(substitute?: (url: string) => string) {
+        super(substitute);
 
         this.fileTypeToLoadItemClassMap[FileType.DEFAULT] = FileLoadItem;
         this.fileTypeToLoadItemClassMap[FileType.FONT] = FontLoadItem;
@@ -18,30 +18,6 @@ export class PreloadjsPixiLoadFactory extends AbstractLoadFactory {
         this.fileTypeToLoadItemClassMap[FileType.SPINE] = PixiSpineLoadItem;
     }
 
-    // protected internalCreateItem(config: ILoadItemConfig): AbstractLoadItem {
-    //     let result: AbstractLoadItem;
-
-    //     switch (config.fileType) {
-    //         case FileType.IMAGE:
-    //         case FileType.SPRITESHEET:
-    //             result = new PixiImageLoadItem(config);
-    //             break;
-    //         case FileType.FONT:
-    //             result = new FontLoadItem(config);
-    //             break;
-    //         case FileType.SOUND:
-    //             result = new HowlerSoundLoadItem(config);
-    //             break;
-    //         default:
-    //             result = new FileLoadItem(config);
-    //     }
-
-    //     return result;
-    // }
-
 }
 
-// TODO: change when more adapters are supported,
-// probably builds of the flibs should be separated per adapter
-export class LoadFactory extends PreloadjsPixiLoadFactory {
-}
+export class LoadFactory extends PreloadjsPixiLoadFactory {}

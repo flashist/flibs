@@ -1,9 +1,7 @@
 import { Logger } from "@flashist/fcore";
 
-import {
-    FLabel,
-    TextTruncateType
-} from "../../../../index";
+import { FLabel } from "../../custom/display/text/FLabel";
+import { TextTruncateType } from "./TextTruncateType";
 
 export class FLabelTools {
     static changeFontSizeToFit(

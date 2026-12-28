@@ -1,13 +1,11 @@
 import { EventListenerHelper, IDatable, Logger } from "@flashist/fcore";
 
-import {
-    DisplayEvent,
-    FDisplayEvent,
-    FDisplayTools,
-    FStage,
-    serviceLocatorProcessItemOnActivate,
-    serviceLocatorProcessItemOnDeactivate,
-} from "../../../../index";
+import { DisplayTools } from "../../display/tools/DisplayTools";
+import { DisplayEvent } from "../../display/events/DisplayEvent";
+import { FDisplayEvent } from "./events/FDisplayEvent";
+import { FDisplayTools } from "./tools/FDisplayTools";
+import { FStage } from "./FStage";
+import { serviceLocatorProcessItemOnActivate, serviceLocatorProcessItemOnDeactivate } from "../../../../servicelocator/ServiceLocatorShortcuts";
 import { Container } from "../../display/Container";
 import { DisplayObjectContainer } from "../../display/DisplayObjectContainer";
 
@@ -24,7 +22,7 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     protected eventListenerHelper: EventListenerHelper<Event | string | any>;
     protected stageListenerHelper: EventListenerHelper<Event | string | any>;
 
-    constructor(...args) {
+    constructor(...args: unknown[]) {
         super();
 
         this.eventListenerHelper = new EventListenerHelper(this);
@@ -34,7 +32,7 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
         this.isConstructed = true;
         this.onConstructedComplete();
 
-        // PIXI eveents
+        // Pixi events
         this.stageListenerHelper.addEventListener(
             this,
             DisplayEvent.ADDED,
@@ -63,28 +61,25 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     }
 
 
-    protected construction(...args): void {
+    protected construction(...args: unknown[]): void {
         // Note: subclasses should implement their own logic here
     }
 
     public destruction(): void {
-        // Note: subclasses should implement their own logic here
-
-        this.destroy({ children: true });
-
-        if (this.eventListenerHelper) {
-            this.eventListenerHelper.destruction();
-            this.eventListenerHelper = null;
-        }
-
-        if (this.stageListenerHelper) {
-            this.stageListenerHelper.destruction();
-            this.stageListenerHelper = null;
-        }
-
-        this.removeListeners();
+        this.destroy({children:true});
     }
 
+    override destroy(...args: Parameters<Container["destroy"]>): void {
+        if (this.destroyed) return;
+        try {
+            super.destroy(...args);
+        } finally {
+            this.removeListeners();
+            this.eventListenerHelper.destruction();
+            this.stageListenerHelper.destruction();
+            this._stage = null;
+        }
+    }
 
     protected addListeners(): void {
         this.removeListeners();
@@ -111,12 +106,11 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     }
 
     protected onRemovedFromStage(): void {
-        serviceLocatorProcessItemOnDeactivate(this);
-
-        this.removeListeners();
-
-        if (this.isNeedToDestructOnRemoveFromStage) {
-            this.destruction();
+        try {
+            serviceLocatorProcessItemOnDeactivate(this);
+        } finally {
+            this.removeListeners();
+            if (this.isNeedToDestructOnRemoveFromStage && !this.destroyed) this.destruction();
         }
     }
 
@@ -140,33 +134,12 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
 
 
     public addChildBefore(child: Container, beforeChild: Container): void {
-        const beforeChildIndex: number = this.getChildIndex(beforeChild);
-        if (beforeChildIndex === -1) {
-            return;
-        }
-
-        let addIndex: number = beforeChildIndex - 1;
-        if (addIndex < 0) {
-            addIndex = 0;
-        }
-
-        this.addChildAt(child, addIndex);
+        DisplayTools.addChildBefore(this, child, beforeChild);
     }
 
     public addChildAfter(child: Container, afterChild: Container): void {
-        const afterChildIndex: number = this.getChildIndex(afterChild);
-        if (afterChildIndex === -1) {
-            return;
-        }
-
-        let addIndex: number = afterChildIndex + 1;
-        if (addIndex > this.children.length) {
-            addIndex = this.children.length;
-        }
-
-        this.addChildAt(child, addIndex);
+        DisplayTools.addChildAfter(this, child, afterChild);
     }
-
 
     public get data(): DataType {
         return this._data;
@@ -216,8 +189,9 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     }
 
     protected updateChildrenStage(): void {
-        for (const child of this.children) {
-            if (FContainer.isFContainer(child)) {
+        // Stage callbacks can remove or reparent siblings.
+        for (const child of this.children.slice()) {
+            if (child.parent === this && FContainer.isFContainer(child)) {
                 (child as FContainer).stage = this.stage;
             }
         }
@@ -225,6 +199,6 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
 
     //
     static isFContainer(object: any): boolean {
-        return (object as FContainer).isFContainer;
+        return !!object?.isFContainer;
     }
 }

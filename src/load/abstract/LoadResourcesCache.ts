@@ -1,5 +1,5 @@
 export class LoadResourcesCache {
-    private static cache: {[key: string]: any} = {};
+    private static cache: {[key: string]: any} = Object.create(null);
 
     static add(id: string, data: any): void {
         LoadResourcesCache.cache[id] = data;
@@ -14,7 +14,6 @@ export class LoadResourcesCache {
     }
 
     static reset(): void {
-        // TODO: reset all cache information
-        LoadResourcesCache.cache = {};
+        LoadResourcesCache.cache = Object.create(null);
     }
 }

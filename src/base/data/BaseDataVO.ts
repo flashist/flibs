@@ -1,6 +1,6 @@
-﻿import { ArrayTools, ObjectTools, BaseEventDispatcher } from "@flashist/fcore";
+﻿import { ObjectTools, BaseEventDispatcher } from "@flashist/fcore";
 
-import { IGenericObjectVO } from "../../index";
+import type { IGenericObjectVO } from "../../model/generic/IGenericObjectVO";
 import { BaseDataVOEvent } from "./BaseDataVOEvent";
 
 export class BaseDataVO extends BaseEventDispatcher implements IGenericObjectVO {
@@ -13,7 +13,7 @@ export class BaseDataVO extends BaseEventDispatcher implements IGenericObjectVO 
     protected addSourcePropertyNames: string[] = [];
     protected copyAsLinkPropertyNames: string[] = [];
 
-    constructor(sourceData?: any, ...args) {
+    constructor(sourceData?: any, ...args: unknown[]) {
         super(sourceData, ...args);
 
         this.ignoreSourcePropertyNames.push(
@@ -30,78 +30,51 @@ export class BaseDataVO extends BaseEventDispatcher implements IGenericObjectVO 
     }
 
     update(source: Partial<this>): void {
-        const isChanged: boolean = ObjectTools.copyProps(this, source);
-
-        const copyKeyNames: string[] = Object.keys(source);
-        for (let keyName of copyKeyNames) {
-            if (this.copyAsLinkPropertyNames.indexOf(keyName) === -1) {
-                ObjectTools.copySingleProp(
-                    this,
-                    source,
-                    keyName
-                );
-            } else {
-                this[keyName] = source[keyName];
+        if (!source || source === this) return;
+        const links = this.copyAsLinkPropertyNames;
+        let changed = false;
+        if (!links.length) {
+            changed = ObjectTools.copyProps(this, source);
+        } else {
+            // Exclude references before merging so an old target is never modified.
+            const values: Record<string, unknown> = Object.create(null);
+            for (const name of Object.keys(source)) {
+                const key = name as keyof this;
+                if (!links.includes(name) || name === "__proto__") {
+                    values[name] = source[key];
+                } else if (!Object.is(this[key], source[key])) {
+                    this[key] = source[key];
+                    changed = true;
+                }
             }
+            changed = ObjectTools.copyProps(this, values) || changed;
         }
-
-        if (isChanged) {
-            this.dispatchEvent(BaseDataVOEvent.CHANGE);
-        }
+        if (changed) this.dispatchEvent(BaseDataVOEvent.CHANGE);
     }
 
     public get sourceJsonObj(): Partial<this> {
-        let sourceObj: Partial<this> = {};
-
-        let copyKeyNames: string[] = this.explicitSourcePropertyNames;
-        if (!copyKeyNames || copyKeyNames.length <= 0) {
-            copyKeyNames = Object.keys(this);
-        }
-
-        if (this.addSourcePropertyNames?.length > 0) {
-            copyKeyNames.push(...this.addSourcePropertyNames);
-        }
-
-        if (this.ignoreSourcePropertyNames?.length > 0) {
-            ArrayTools.removeItems(copyKeyNames, this.ignoreSourcePropertyNames);
-        }
-
-        // Include getter + setter combinations
-        const proto: any = Object.getPrototypeOf(this);
-        for (const propertyName of Object.getOwnPropertyNames(proto)) {
-            const propertyDescriptor: PropertyDescriptor = Object.getOwnPropertyDescriptor(proto, propertyName);
-            let canParseGetSetProperty: boolean = false;
-            if (propertyDescriptor &&
-                (typeof propertyDescriptor.get === 'function') && (typeof propertyDescriptor.set === 'function')) {
-
-                canParseGetSetProperty = true;
-            }
-
-            if (canParseGetSetProperty) {
-                copyKeyNames.push(propertyName);
-
-                // Automatically remove private properties associated with get+set combinations,
-                // because the connected to it get+set combination will be used
-                ArrayTools.removeItem(copyKeyNames, "_" + propertyName);
+        const names = new Set(this.explicitSourcePropertyNames?.length
+            ? this.explicitSourcePropertyNames : Object.keys(this));
+        for (const name of this.addSourcePropertyNames) names.add(name);
+        const proto = Object.getPrototypeOf(this);
+        for (const name of Object.getOwnPropertyNames(proto)) {
+            const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+            if (descriptor?.get && descriptor.set) {
+                names.add(name);
+                names.delete("_" + name);
             }
         }
-
-        // Sort to make it look prettier
-        copyKeyNames.sort();
-
-        for (let keyName of copyKeyNames) {
-            if (this.copyAsLinkPropertyNames.indexOf(keyName) === -1) {
-                ObjectTools.copySingleProp(
-                    sourceObj,
-                    this,
-                    keyName
-                );
+        for (const name of this.ignoreSourcePropertyNames) names.delete(name);
+        const result: Partial<this> = {};
+        for (const name of Array.from(names).sort()) {
+            const key = name as keyof this;
+            if (name !== "__proto__" && this.copyAsLinkPropertyNames.includes(name)) {
+                result[key] = this[key];
             } else {
-                sourceObj[keyName] = this[keyName];
+                ObjectTools.copySingleProp(result, this, name);
             }
         }
-
-        return sourceObj;
+        return result;
     }
 
     public get sourceJsonText(): string {

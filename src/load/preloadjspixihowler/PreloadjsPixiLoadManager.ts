@@ -6,7 +6,13 @@ export class PreloadjsPixiLoadManager extends AbstractLoadManager {
     constructor() {
         super();
 
-        AbstractLoadFactory.instance = new PreloadjsPixiLoadFactory();
+        this.factory = new PreloadjsPixiLoadFactory(url => this.substituteUrlPlaceholders(url));
+        AbstractLoadFactory.instance = this.factory;
+    }
+
+    override destruction(): void {
+        if (AbstractLoadFactory.instance === this.factory) AbstractLoadFactory.instance = undefined;
+        super.destruction();
     }
 }
 

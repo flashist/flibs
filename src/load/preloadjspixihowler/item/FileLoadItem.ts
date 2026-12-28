@@ -16,20 +16,21 @@ export class FileLoadItem<DataType extends any = any> extends AbstractLoadItem<D
 
     protected internalStart(): void {
         super.internalStart();
+        const attempt = this.startPromise;
         this.loadPromise = Assets.load(this.config.id, (progress: number) => {
-            if (this.listenersEnabled) {
+            if (this.listenersEnabled && this.isCurrentAttempt(attempt)) {
                 this.processLoadingProgress(progress);
             }
         });
 
         this.loadPromise.then(
             data => {
-                if (this.listenersEnabled) {
+                if (this.listenersEnabled && this.isCurrentAttempt(attempt)) {
                     this.processLoadingComplete(data, data);
                 }
             },
             error => {
-                if (this.listenersEnabled) {
+                if (this.listenersEnabled && this.isCurrentAttempt(attempt)) {
                     this.processLoadingError({ data: error, errorCode: String(error) });
                 }
             }

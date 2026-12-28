@@ -1,5 +1,11 @@
+import { LoadEvent } from "../LoadEvent";
 import { Command, CommandErrorCode } from "@flashist/fcore";
-import { AbstractLoadItem, getInstance, ILoadItemConfig, LoadManager, LoadStatus, LoadStatusEvent } from "../../../index";
+import { AbstractLoadItem } from "../item/AbstractLoadItem";
+import { getInstance } from "../../../servicelocator/ServiceLocatorShortcuts";
+import type { ILoadItemConfig } from "../item/ILoadItemConfig";
+import { LoadManager } from "../../preloadjspixihowler/PreloadjsPixiLoadManager";
+import { LoadStatus } from "../loadstatus/LoadStatus";
+import { LoadStatusEvent } from "../loadstatus/LoadStatusEvent";
 
 export class LoadItemCommand extends Command {
 
@@ -13,6 +19,7 @@ export class LoadItemCommand extends Command {
         let loadManager: LoadManager = getInstance(LoadManager);
 
         this.loadItem = loadManager.load(this.loadConfig);
+        this.eventListenerHelper.addEventListener(this.loadItem, LoadEvent.DISPOSE, () => this.terminate());
         this.eventListenerHelper.addEventListener(
             this.loadItem,
             LoadStatusEvent.STATUS_CHANGE,
