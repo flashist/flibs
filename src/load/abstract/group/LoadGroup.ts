@@ -1,3 +1,4 @@
+import { Cleanup } from "../../../Cleanup";
 import { AssociativeArray, BaseObject } from "@flashist/fcore";
 import { AbstractLoadItem } from "../item/AbstractLoadItem";
 import type { ILoadProgressVO } from "../progress/ILoadProgressVO";
@@ -9,6 +10,7 @@ import { LoadStatusEvent } from "../loadstatus/LoadStatusEvent";
 
 export class LoadGroup extends BaseObject {
 
+    private disposingGroup = false;
     protected items: AssociativeArray<AbstractLoadItem> = new AssociativeArray<AbstractLoadItem>();
 
     protected _status: LoadStatus = LoadStatus.WAIT;
@@ -19,10 +21,13 @@ export class LoadGroup extends BaseObject {
     }
 
     public destruction(): void {
-        if (this.isDisposed) return;
-        this.dispatchEvent(LoadEvent.DISPOSE);
-        super.destruction();
+        if (this.disposingGroup || this.isDisposed) return;
+        this.disposingGroup = true;
+        const cleanup = new Cleanup();
+        cleanup.run(() => this.dispatchEvent(LoadEvent.DISPOSE));
+        cleanup.run(() => super.destruction());
         this.items.reset();
+        cleanup.finish();
     }
 
     public addItem(item: AbstractLoadItem): void {

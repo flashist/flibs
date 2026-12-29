@@ -1,3 +1,4 @@
+import { Cleanup } from "../../Cleanup";
 import {queueAdmission} from "./queueAdmission";
 import {LoadTools} from "../tools/LoadTools";
 import {BaseObject, EventListenerHelper} from "@flashist/fcore";
@@ -43,16 +44,15 @@ export class Loader extends BaseObject {
 
     destruction(): void {
         if (this.isDisposed) return;
-        super.destruction();
-        try {
-            this.stop();
-        } finally {
-            this.curItemEventListenerHelper.destruction();
-            this.group.destruction();
-            const items = this.queue.items.getAllItems();
-            this.queue = new LoaderQueue();
-            for (const item of items) item.destruction();
-        }
+        const cleanup = new Cleanup();
+        cleanup.run(() => super.destruction());
+        cleanup.run(() => this.stop());
+        cleanup.run(() => this.curItemEventListenerHelper.destruction());
+        cleanup.run(() => this.group.destruction());
+        const items = this.queue.items.getAllItems();
+        this.queue = new LoaderQueue();
+        for (const item of items) cleanup.run(() => item.destruction());
+        cleanup.finish();
     }
 
     protected addListeners(): void {
@@ -121,7 +121,9 @@ export class Loader extends BaseObject {
         try {
             for (const node of ordered.values()) batch.set(node, factory.createItem({...node}));
         } catch (error) {
-            for (const item of batch.values()) item.destruction();
+            for (const item of batch.values()) {
+                try { item.destruction(); } catch { /* Keep the adapter construction error. */ }
+            }
             throw error;
         }
         for (const [node, item] of batch) {

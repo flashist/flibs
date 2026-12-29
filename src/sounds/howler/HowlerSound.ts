@@ -21,11 +21,13 @@ export class HowlerSound extends AbstractSound {
     }
 
     destruction(): void {
-        super.destruction();
-
-        if (this.engineSound) {
-            this.engineSound.unload();
+        if (this.isDisposed) return;
+        try {
+            super.destruction();
+        } finally {
+            const engine = this.engineSound;
             this.engineSound = null;
+            engine?.unload();
         }
     }
 

@@ -1,3 +1,4 @@
+import { Cleanup } from "../../Cleanup";
 import type {AbstractLoadFactory} from "./AbstractLoadFactory";
 import {ObjectTools, StringTools, AssociativeArray, BaseObject} from "@flashist/fcore";
 
@@ -71,12 +72,14 @@ export abstract class AbstractLoadManager extends BaseObject {
 
     public destruction(): void {
         if (this.isDisposed) return;
-        super.destruction();
-        for (const group of this.loadGroupsToNameMap.getAllItems()) group.destruction();
-        for (const loader of this.getAllLoaders()) loader.destruction();
+        const cleanup = new Cleanup();
+        cleanup.run(() => super.destruction());
+        for (const group of this.loadGroupsToNameMap.getAllItems()) cleanup.run(() => group.destruction());
+        for (const loader of this.getAllLoaders()) cleanup.run(() => loader.destruction());
         this.loadGroupsToNameMap.reset();
         this.loadersToIdMap.reset();
         this.loadItemsToIdMap.reset();
+        cleanup.finish();
     }
 
     public getLoadItem(id: string): AbstractLoadItem {

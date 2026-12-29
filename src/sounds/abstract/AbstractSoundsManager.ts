@@ -1,3 +1,5 @@
+import { LoadResourcesCache } from "../../load/abstract/LoadResourcesCache";
+import { Cleanup } from "../../Cleanup";
 import { AssociativeArray, BaseObject, Lock } from "@flashist/fcore";
 
 import { gsap } from "gsap";
@@ -41,8 +43,12 @@ export abstract class AbstractSoundsManager extends BaseObject {
         this.calculateEnabled();
     }
 
-    public registerSound(id: string, sound: Sound): void {
-        if (this.soundsToIdMap.containsKey(id)) return;
+    private readonly ownedSounds = new Map<string, Sound>();
+
+    /** Caller-supplied sounds remain borrowed unless ownership is explicitly transferred. */
+    public registerSound(id: string, sound: Sound, owned = false): void {
+        if (this.isDisposed || this.soundsToIdMap.containsKey(id)) return;
+        if (owned) this.ownedSounds.set(id, sound);
         this.soundsToIdMap.push(sound, id);
         this.updateSoundTags(sound);
     }
@@ -148,12 +154,19 @@ export abstract class AbstractSoundsManager extends BaseObject {
 
     public destruction(): void {
         if (this.isDisposed) return;
-        this.volumeTween?.kill();
+        const cleanup = new Cleanup();
+        cleanup.run(() => super.destruction());
+        cleanup.run(() => this.volumeTween?.kill());
         this.volumeTween = undefined;
-        this.disableLock.destruction();
-        for (const sound of this.soundsToIdMap.getAllItems()) sound.removeMutedLock(this);
+        cleanup.run(() => this.disableLock.destruction());
+        for (const sound of this.soundsToIdMap.getAllItems()) cleanup.run(() => sound.removeMutedLock(this));
         this.soundsToIdMap.reset();
-        super.destruction();
+        for (const [id, sound] of this.ownedSounds) {
+            if (LoadResourcesCache.get(id) === sound.engineSound) LoadResourcesCache.remove(id);
+            cleanup.run(() => sound.destruction());
+        }
+        this.ownedSounds.clear();
+        cleanup.finish();
     }
 
     // VOLUME: START

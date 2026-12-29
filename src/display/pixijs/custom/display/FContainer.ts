@@ -3,11 +3,27 @@ import { EventListenerHelper, IDatable, Logger } from "@flashist/fcore";
 import { DisplayTools } from "../../display/tools/DisplayTools";
 import { DisplayEvent } from "../../display/events/DisplayEvent";
 import { FDisplayEvent } from "./events/FDisplayEvent";
-import { FDisplayTools } from "./tools/FDisplayTools";
+import { Cleanup } from "../../../../Cleanup";
 import { FStage } from "./FStage";
 import { serviceLocatorProcessItemOnActivate, serviceLocatorProcessItemOnDeactivate } from "../../../../servicelocator/ServiceLocatorShortcuts";
 import { Container } from "../../display/Container";
 import { DisplayObjectContainer } from "../../display/DisplayObjectContainer";
+
+type DestroyOptions = Parameters<Container["destroy"]>[0];
+
+// Pixi walks children synchronously. Report errors at the outer boundary so
+// a failed hook doesn't interrupt Pixi's removal or recursive destroy loops.
+let currentCleanup: Cleanup | undefined;
+function runCleanup(action: (cleanup: Cleanup) => void): void {
+    const outer = currentCleanup;
+    const cleanup = currentCleanup = outer ?? new Cleanup();
+    try {
+        cleanup.run(() => action(cleanup));
+    } finally {
+        currentCleanup = outer;
+    }
+    if (!outer) cleanup.finish();
+}
 
 export class FContainer<DataType extends any = any> extends DisplayObjectContainer implements IDatable {
 
@@ -17,7 +33,14 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     public isNeedToDestructOnRemoveFromStage: boolean = false;
 
     private _data: DataType;
-    private _stage: FStage;
+    private _stage: FStage = null;
+    private destroyingView = false;
+    private recursiveOptions?: DestroyOptions;
+    private wrappers?: Container[];
+    private removalPending = false;
+
+    /** Allow synchronous moves between staged parents before automatic disposal. */
+    public deferDestructionOnRemoveFromStage = false;
 
     protected eventListenerHelper: EventListenerHelper<Event | string | any>;
     protected stageListenerHelper: EventListenerHelper<Event | string | any>;
@@ -32,21 +55,8 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
         this.isConstructed = true;
         this.onConstructedComplete();
 
-        // Pixi events
-        this.stageListenerHelper.addEventListener(
-            this,
-            DisplayEvent.ADDED,
-            () => {
-                this.stage = FDisplayTools.findStageInDisplayList(this);
-            }
-        );
-        this.stageListenerHelper.addEventListener(
-            this,
-            DisplayEvent.REMOVED,
-            (container: DisplayObjectContainer) => {
-                this.stage = null;
-            }
-        );
+        this.stageListenerHelper.addEventListener(this, DisplayEvent.ADDED, this.refreshStage);
+        this.stageListenerHelper.addEventListener(this, DisplayEvent.REMOVED, this.refreshStage);
         // Custom events
         this.stageListenerHelper.addEventListener(
             this,
@@ -65,20 +75,66 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
         // Note: subclasses should implement their own logic here
     }
 
-    public destruction(): void {
-        this.destroy({children:true});
+    // Plain Pixi containers do not propagate FLibs stage changes. Observe
+    // only the gap to the nearest FLibs ancestor, and rebind when it moves.
+    private clearWrappers(): void {
+        if (!this.wrappers) return;
+        for (const wrapper of this.wrappers) {
+            wrapper.off("added", this.refreshStage, this);
+            wrapper.off("removed", this.refreshStage, this);
+        }
+        this.wrappers.length = 0;
     }
 
-    override destroy(...args: Parameters<Container["destroy"]>): void {
-        if (this.destroyed) return;
-        try {
-            super.destroy(...args);
-        } finally {
-            this.removeListeners();
-            this.eventListenerHelper.destruction();
-            this.stageListenerHelper.destruction();
-            this._stage = null;
+    private refreshStage(previousParent?: Container): void {
+        this.clearWrappers();
+        if (this.destroyed) {
+            this.stage = null;
+            return;
         }
+        let parent = this.parent;
+        while (parent && !FStage.isFStage(parent) && !FContainer.isFContainer(parent)) {
+            (this.wrappers ??= []).push(parent);
+            parent.on("added", this.refreshStage, this);
+            parent.on("removed", this.refreshStage, this);
+            parent = parent.parent;
+        }
+        const stage = parent && FStage.isFStage(parent) ? parent as FStage : (parent as FContainer)?.stage;
+        // When automatic disposal runs inside removeChildren, keep the
+        // original recursive options (including texture ownership flags).
+        const previous = this.recursiveOptions;
+        if (!stage && FContainer.isFContainer(previousParent)) {
+            this.recursiveOptions = (previousParent as FContainer).recursiveOptions;
+        }
+        try {
+            this.stage = stage ?? null;
+        } finally {
+            this.recursiveOptions = previous;
+        }
+    }
+
+    public destruction(): void {
+        this.destroy(this.recursiveOptions ?? {children:true});
+    }
+
+    /** Release subclass resources here. Called once before Pixi tears down children. */
+    protected onDestroy(): void {}
+
+    override destroy(...args: Parameters<Container["destroy"]>): void {
+        if (this.destroyed || this.destroyingView) return;
+        this.destroyingView = true;
+        runCleanup(cleanup => {
+            cleanup.run(() => this.onDestroy());
+            const options = args[0];
+            this.recursiveOptions = options === true || (options && options.children) ? options : undefined;
+            cleanup.run(() => super.destroy(...args));
+            this.recursiveOptions = undefined;
+            if (this._stage) cleanup.run(() => { this.stage = null; });
+            cleanup.run(() => this.clearWrappers());
+            cleanup.run(() => this.removeListeners());
+            cleanup.run(() => this.eventListenerHelper.destruction());
+            cleanup.run(() => this.stageListenerHelper.destruction());
+        });
     }
 
     protected addListeners(): void {
@@ -99,6 +155,7 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
 
     protected onAddedToStage(): void {
         serviceLocatorProcessItemOnActivate(this);
+        if (!this.stage || this.destroyed) return;
 
         this.addListeners();
         this.commitData();
@@ -106,12 +163,20 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     }
 
     protected onRemovedFromStage(): void {
-        try {
-            serviceLocatorProcessItemOnDeactivate(this);
-        } finally {
-            this.removeListeners();
-            if (this.isNeedToDestructOnRemoveFromStage && !this.destroyed) this.destruction();
-        }
+        runCleanup(cleanup => {
+            cleanup.run(() => serviceLocatorProcessItemOnDeactivate(this));
+            cleanup.run(() => this.removeListeners());
+            if (!this.isNeedToDestructOnRemoveFromStage || this.destroyingView || this.destroyed || this.stage) return;
+            if (!this.deferDestructionOnRemoveFromStage) {
+                this.destruction();
+            } else if (!this.removalPending) {
+                this.removalPending = true;
+                queueMicrotask(() => {
+                    this.removalPending = false;
+                    if (!this.stage && !this.destroyed && this.isNeedToDestructOnRemoveFromStage) this.destruction();
+                });
+            }
+        });
     }
 
     public forceCommitData(): void {
@@ -169,7 +234,8 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
     }
     public set stage(value: FStage) {
 
-        if (value === this._stage) {
+        value ??= null;
+        if (value === this._stage || (value && this.destroyed)) {
             return;
         }
 
@@ -179,20 +245,36 @@ export class FContainer<DataType extends any = any> extends DisplayObjectContain
         }
 
         this._stage = value;
-        this.updateChildrenStage();
-
-        if (this.stage) {
-            this.emit(FDisplayEvent.ADDED_TO_STAGE as any);
+        if (value) {
+            this.updateChildrenStage();
+            if (this.stage === value) this.emit(FDisplayEvent.ADDED_TO_STAGE as any);
         } else {
-            this.emit(FDisplayEvent.REMOVED_FROM_STAGE as any);
+            runCleanup(cleanup => {
+                cleanup.run(() => this.updateChildrenStage());
+                if (!this.stage) this.emit(FDisplayEvent.REMOVED_FROM_STAGE as any);
+            });
         }
     }
 
     protected updateChildrenStage(): void {
+        this.propagateStage(this);
+    }
+
+    private propagateStage(parent: Container): void {
         // Stage callbacks can remove or reparent siblings.
-        for (const child of this.children.slice()) {
-            if (child.parent === this && FContainer.isFContainer(child)) {
-                (child as FContainer).stage = this.stage;
+        for (const child of parent.children.slice()) {
+            if (child.parent !== parent) continue;
+            if (FContainer.isFContainer(child)) {
+                const view = child as FContainer;
+                const previous = view.recursiveOptions;
+                view.recursiveOptions = this.recursiveOptions;
+                try {
+                    view.stage = this.stage;
+                } finally {
+                    view.recursiveOptions = previous;
+                }
+            } else if (child.children?.length) {
+                this.propagateStage(child);
             }
         }
     }

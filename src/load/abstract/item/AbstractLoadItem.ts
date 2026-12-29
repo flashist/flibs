@@ -1,3 +1,4 @@
+import {Cleanup} from "../../../Cleanup";
 import {queueAdmission} from "../queueAdmission";
 import {BaseObject} from "@flashist/fcore";
 import {ILoadItemConfig} from "./ILoadItemConfig";
@@ -8,6 +9,7 @@ import {LoadEvent} from "../LoadEvent";
 import {LoadResourcesCache} from "../LoadResourcesCache";
 
 export abstract class AbstractLoadItem<DataType = any> extends BaseObject<DataType> {
+    private disposingItem = false;
     public progress = 0;
     public errorData: IErrorVO;
     public sourceData: any;
@@ -34,7 +36,7 @@ export abstract class AbstractLoadItem<DataType = any> extends BaseObject<DataTy
     }
 
     start(): Promise<void> {
-        if (this.isDisposed) return Promise.reject(new Error("Load item is disposed"));
+        if (this.disposingItem || this.isDisposed) return Promise.reject(new Error("Load item is disposed"));
         if (this.startPromise && this.status !== LoadStatus.WAIT) return this.startPromise;
 
         // Publish the attempt before notifying any synchronous listeners.
@@ -87,18 +89,18 @@ export abstract class AbstractLoadItem<DataType = any> extends BaseObject<DataTy
     }
 
     destruction(): void {
-        if (this.isDisposed) return;
+        if (this.disposingItem || this.isDisposed) return;
+        this.disposingItem = true;
         const queued = queueAdmission.delete(this);
-        try {
-            this.stop();
-            if (queued && this.status === LoadStatus.WAIT) {
-                this.errorData = {errorCode:"DISPOSED"};
-                this.status = LoadStatus.ERROR;
-            }
-            this.dispatchEvent(LoadEvent.DISPOSE);
-        } finally {
-            super.destruction();
+        const cleanup = new Cleanup();
+        cleanup.run(() => this.stop());
+        if (queued && this.status === LoadStatus.WAIT) {
+            this.errorData = {errorCode:"DISPOSED"};
+            cleanup.run(() => { this.status = LoadStatus.ERROR; });
         }
+        cleanup.run(() => this.dispatchEvent(LoadEvent.DISPOSE));
+        cleanup.run(() => super.destruction());
+        cleanup.finish();
     }
 
     protected internalStop(): void {}

@@ -118,10 +118,9 @@ export class FLabel extends FContainer {
         this.updateBg();
     }
 
-    override destroy(...args: Parameters<FContainer["destroy"]>): void {
-        if (this.destroyed) return;
+    protected override onDestroy(): void {
         this.maskGraphic?.destroy();
-        super.destroy(...args);
+        super.onDestroy();
     }
 
     protected onAddedToStage(): void {

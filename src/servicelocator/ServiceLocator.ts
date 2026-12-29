@@ -15,10 +15,29 @@ export class ServiceLocator {
     private static readonly injections = new Map<IConstructor, Injection>();
     private static readonly ids = new Map<string, IConstructor>();
     private static readonly active = new Map<object, IActivatee[]>();
-    private static readonly debugValues = new Map<string, unknown>();
+    private static readonly debugValues = new Map<string, {
+        owner: IServiceLocatorOptions;
+        value: unknown;
+        original?: PropertyDescriptor;
+    }>();
 
-    static startInit(config: IServiceLocatorOptions = {}): void {
-        ServiceLocator.config = {...config};
+    /** Return a scoped release for debug globals. Services have their own lifetimes. */
+    static startInit(config: IServiceLocatorOptions = {}): () => void {
+        const owner = ServiceLocator.config = {...config};
+        return () => {
+            owner.debug = false;
+            ServiceLocator.releaseDebugValues(owner);
+        };
+    }
+
+    private static releaseDebugValues(owner?: IServiceLocatorOptions): void {
+        for (const [key, entry] of ServiceLocator.debugValues) {
+            if (owner && entry.owner !== owner) continue;
+            ServiceLocator.debugValues.delete(key);
+            if (typeof window === "undefined" || Reflect.get(window, key) !== entry.value) continue;
+            if (entry.original) Reflect.defineProperty(window, key, entry.original);
+            else Reflect.deleteProperty(window, key);
+        }
     }
 
     static activate(): void {
@@ -69,8 +88,13 @@ export class ServiceLocator {
             ? (injection.singletonInstance ??= new injection.item(...args))
             : new injection.item(...args);
         if (ServiceLocator.config.debug && typeof window !== "undefined") {
-            ServiceLocator.debugValues.set(item.name, result);
-            Reflect.set(window, item.name, result);
+            const key = item.name;
+            const previous = ServiceLocator.debugValues.get(key);
+            const original = previous && Reflect.get(window, key) === previous.value
+                ? previous.original : Object.getOwnPropertyDescriptor(window, key);
+            if (Reflect.set(window, key, result)) {
+                ServiceLocator.debugValues.set(key, {owner:ServiceLocator.config, value:result, original});
+            }
         }
         return result;
     }
@@ -126,10 +150,7 @@ export class ServiceLocator {
         try {
             ServiceLocator.cleanup(actions);
         } finally {
-            for (const [key,value] of ServiceLocator.debugValues) {
-                if (Reflect.get(window,key) === value) Reflect.deleteProperty(window,key);
-            }
-            ServiceLocator.debugValues.clear();
+            ServiceLocator.releaseDebugValues();
             ServiceLocator.active.clear();
             ServiceLocator.injections.clear();
             ServiceLocator.ids.clear();

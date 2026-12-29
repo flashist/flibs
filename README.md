@@ -34,6 +34,19 @@ const map = files[0].data;
 
 Await `app.init(options)` before reading `FApp.instance`. The shared input manager follows the most recently initialized app. Call `app.destroy()` at shutdown. Use `ServiceLocator.reset()` only when all registered services can be released.
 
+### Display objects
+
+- Use `addListeners()` and `removeListeners()` for work that should run only while staged, including ticker callbacks. Call the base methods and make removal safe to repeat. Stage changes propagate across ordinary Pixi containers.
+- Put final cleanup in `protected override onDestroy(): void` and call `super.onDestroy()`. It runs once before Pixi releases the view, including when a parent recursively destroys its children. Stage removal alone keeps the view reusable.
+- `destruction()` requests recursive cleanup. `destroy()` preserves Pixi's default of detaching children. Pixi calls each child's `destroy(options)` during recursive cleanup, so a legacy override of `destruction()` alone can be skipped. FLibs reports the first failing hook after finishing other FLibs cleanup under the same synchronous teardown.
+- `isNeedToDestructOnRemoveFromStage` still defaults to false. Enabling it destroys a previously staged view immediately on removal. For synchronous moves between staged parents, also enable `deferDestructionOnRemoveFromStage`. The view is then released only if still offstage at the microtask checkpoint. Leave automatic destruction off for cached screens.
+
+### Resource ownership
+
+The sound manager unloads loader-created sounds at disposal and removes matching cache entries. Manually registered sounds remain caller-owned unless passed to `registerSound(id, sound, true)`. Shared Pixi textures and other cached resources retain their existing owners.
+
+`ServiceLocator.startInit()` returns a callback that releases debug globals for that initialization without disposing shared services. AppFramework calls it during shutdown and startup rollback.
+
 ## Development
 
 Use Node 22.12+ or 24. Run `npm ci`, `npm run typecheck`, `npm test` and `npm run build`. Tests and local tooling stay outside the compiled source tree.

@@ -292,3 +292,35 @@ it("rolls back a batch whose adapter fails to construct", () => {
     expect(q.pending).toBe(0);
     expect(first.isDisposed).toBe(true);
 });
+
+it("finishes disposal even if a group reenters and an item throws", () => {
+    class TestQueue extends Queue { get loadGroup() { return this.group; } }
+    const queue = new TestQueue("disposal");
+    queue.autoStartOnAdd = false;
+    const first = queue.add(config("a")), second = queue.add(config("b"));
+    const group = queue.loadGroup;
+    const dispose = vi.fn(() => { group.destruction(); throw Error("group failure"); });
+    group.addEventListener(LoadEvent.DISPOSE, dispose);
+    vi.spyOn(first, "destruction").mockImplementation(() => { throw Error("item failure"); });
+    expect(() => queue.destruction()).toThrow("group failure");
+    queue.destruction();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(group.isDisposed).toBe(true);
+    expect(first.destruction).toHaveBeenCalledOnce();
+    expect(second.isDisposed).toBe(true);
+    expect(queue.items).toEqual([]);
+});
+
+it("notifies disposal once and rejects restarts even from a disposal listener", async () => {
+    const item = new Item(config("reentrant"));
+    let restart: Promise<void>;
+    const dispose = vi.fn(() => {
+        item.destruction();
+        restart = item.start();
+    });
+    item.addEventListener(LoadEvent.DISPOSE, dispose);
+    item.destruction();
+    expect(dispose).toHaveBeenCalledOnce();
+    await expect(restart!).rejects.toThrow("disposed");
+    expect(item.isDisposed).toBe(true);
+});

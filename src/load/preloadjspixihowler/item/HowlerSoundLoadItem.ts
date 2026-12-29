@@ -60,9 +60,12 @@ export class HowlerSoundLoadItem<DataType extends any = any> extends AbstractSou
     }
 
     destruction(): void {
-        super.destruction();
-        // A successfully registered sound belongs to the sound manager.
-        if (!this.isRegistered) this.sound?.destruction();
+        try {
+            super.destruction();
+        } finally {
+            // A successfully registered sound belongs to the sound manager.
+            if (this.isDisposed && !this.isRegistered && !this.sound?.isDisposed) this.sound?.destruction();
+        }
     }
 
     private isRegistered = false;
@@ -91,7 +94,22 @@ export class HowlerSoundLoadItem<DataType extends any = any> extends AbstractSou
     }
 
     protected processLoadingComplete(sourceData: any, data: any): void {
-        this.soundsManager.registerSound(this.config.id, this.sound);
+        const id = this.config.id;
+        this.soundsManager.registerSound(id, this.sound, true);
+        const registered = this.soundsManager.getSound(id);
+        if (!registered) {
+            this.processLoadingError({errorCode:"Sound manager disposed"});
+            this.sound.destruction();
+            return;
+        }
+        if (registered !== this.sound) {
+            // A second loader can finish the same id. Keep the winning engine
+            // in both registries and release the unused duplicate.
+            this.removeLoadingListeners();
+            this.sound.destruction();
+            this.sound = registered;
+            sourceData = data = registered.engineSound;
+        }
         this.isRegistered = true;
         super.processLoadingComplete(sourceData, data);
     }
